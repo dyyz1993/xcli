@@ -237,6 +237,14 @@ describe('daemon-manager', () => {
 
       expect(existsSync(join(tmpDir, 'other.txt'))).toBe(true);
     });
+
+    it('does nothing when the configuration directory does not exist', async () => {
+      // A machine that never ran the daemon has none: a fresh runner, a new user.
+      const neverMade = join(tmpDir, 'never-made');
+
+      await expect(killAllDaemon(makeConfig(neverMade))).resolves.toBeUndefined();
+      expect(existsSync(neverMade)).toBe(false);
+    });
   });
 
   describe('startWSServer / stopWSServer', () => {

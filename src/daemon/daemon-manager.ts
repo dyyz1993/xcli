@@ -264,9 +264,11 @@ export async function killAllDaemon(config: DaemonConfig): Promise<void> {
 
   await stopWSServer();
 
-  const files = readdirSync(paths.configDir).filter(
-    (f: string) => f.endsWith('.json') && f !== 'daemon.json'
-  );
+  // A machine that never ran the daemon has no configuration directory yet:
+  // a fresh runner, a new user. There is nothing to clean up there.
+  const files = existsSync(paths.configDir)
+    ? readdirSync(paths.configDir).filter((f: string) => f.endsWith('.json') && f !== 'daemon.json')
+    : [];
   for (const file of files) {
     try {
       unlinkSync(join(paths.configDir, file));
