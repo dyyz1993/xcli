@@ -64,7 +64,7 @@ WebSocket、输出格式化、脚手架、RC 配置。任何需要插件的 CLI 
 契约与示例：`docs/plugin-installer.md`、`docs/plugin-system.md`。端到端用例（真 http、真 git 服务）：
 `__tests__/plugin/installer/e2e.test.ts`。
 
-### ③ CI — 已做（PR #3、#9、#14）
+### ③ CI — 已做（PR #3、#9、#14；#14 的提交随 #18 进的 `master`）
 
 - PR 和 push：Node 20 / 22 / 24 各跑 `build`、`typecheck`、`lint`、`test`，最后跑 `test:artifact`——
   用 `dist/` 在纯 Node 进程里加载 TS / ESM / CJS 三种插件。Vitest 读不到 `dist/`，产物只能这样验。
@@ -74,16 +74,16 @@ WebSocket、输出格式化、脚手架、RC 配置。任何需要插件的 CLI 
 ### ④ 发版 — 剩这一件，由 owner 决定
 
 - 顺序：`dyyz1993/mpage` 先停发这个包（它的 `publish.yml` 去掉发 core 的那一步）→ 本仓库再发。
-  停发的 PR 是 `dyyz1993/mpage#71`，还没合；它要在本仓库第一次发布之前合进 mpage 的 `master`。
-  （合完把这句删掉。）
+  **已停发**：`dyyz1993/mpage#71` 于 2026-12-05 合进 mpage 的 `master`（`6f6a54e`）。
 - **推 tag 就是对外发版，必须 owner 在当前会话里明确放行。不要绕。**
 - npm 上的 Trusted Publisher 连接要在 **2026-12-07 07:24 UTC** 前由 `publish.yml` 成功发布一次，
   否则作废、要重新注册。（第一次发布成功后把这一条删掉。）
 - 发任何版本之前先核对：要发的树必须包含 npm 上现有版本已有的东西。npm 的 0.19.1 带着放宽后的
-  handler 返回和 host context 成员，它们在本仓库的 PR #4 里；0.19.2 走的是 #18（含 #4 和 #14），
-  不是只合 #3 和 #14。
-- mpage 是另一个仓库，这里只碰它一件事：停发 core 的 PR。开 PR 之前先告诉 owner；**合进它的
-  `master` 要 owner 明确同意**。
+  handler 返回和 host context 成员，它们在本仓库的 PR #4 里；0.19.2 的树是 #18 合进 `master` 的
+  那个提交（`c1dbad8`，含 #4 和 #14）。tag 必须等于它所指提交里 `package.json` 的版本：
+  `v0.19.2` 打在 `c1dbad8`，`v0.20.0` 打在 `master` 上版本为 0.20.0 的提交。
+- mpage 是另一个仓库：停发 core 的那一个 PR 已经合了，此外这里不动它——除非 owner 明确要求
+  （归档、把 `create-xcli` 搬过来，都是 owner 还没定的事）。
 
 ### ⑤ 已知的小尾巴（都没做，要动就单独立 PR）
 
