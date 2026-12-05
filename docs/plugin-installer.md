@@ -45,8 +45,9 @@ const installer = new PluginInstaller({
 ```
 
 Each plugin is one directory in it, named after its package without the
-scope — `@acme/greet` is installed as `greet` — unless the source names it
-otherwise. Next to them is the manifest, `.installed-plugins.json`, with one
+scope — `@acme/greet` is installed as `greet` — unless the source or the
+install names it otherwise. With `requireMetadata: true`, a plugin whose
+`package.json` has no `metadataField` is refused instead of warned about. Next to them is the manifest, `.installed-plugins.json`, with one
 entry per plugin: its source, the commit or version or digest it is at, and
 when it was installed.
 
@@ -79,7 +80,12 @@ await installer.install({ type: 'local', dir: '/home/ada/plugins/greet', name: '
 
 `parsePluginSource` turns a shorthand into the same data, for a CLI that wants
 to show what a string means before acting on it; `describePluginSource` renders
-one line for a prompt or a log.
+one line for a prompt or a log. `{ name }` calls the plugin something other
+than its package's name — what a CLI's `--name` is for:
+
+```typescript
+await installer.install('github:acme/greet', { name: 'welcome' });
+```
 
 A plugin that is already installed is not replaced: `install` throws
 `PluginAlreadyInstalledError`. Pass `{ force: true }` to replace it, or use
@@ -167,12 +173,14 @@ does not carry over.
 
 ## A static index
 
-An index is a JSON file — an array, or an object with a `plugins` array — that
-lists plugins and where to get them. A product hosts one, or leaves it to its
-users; the framework ships none and has no default address.
+An index is a JSON file — an object with a `plugins` array, or a plain array —
+that lists plugins and where to get them. A product hosts one, or leaves it to
+its users; the framework ships none and has no default address.
 
 ```json
 {
+  "version": 1,
+  "updated": "2026-12-05T08:00:00Z",
   "plugins": [
     {
       "name": "greet",
@@ -181,20 +189,52 @@ users; the framework ships none and has no default address.
       "repo": "https://github.com/acme/plugins",
       "path": "packages/greet",
       "ref": "v1.2.0",
+      "commit": "3f6a1c9e2b7d4058a1c6e9f0b2d4357a8c9e0f12",
       "permissions": ["network"],
       "reviewed": true
     },
-    { "name": "tools", "npm": "@acme/tools@^1" },
-    { "name": "notes", "url": "https://example.com/notes-2.0.0.tgz", "integrity": "sha512-…" }
+    {
+      "name": "old-greet",
+      "version": "0.9.0",
+      "repo": "https://github.com/acme/plugins",
+      "path": "packages/greet-0",
+      "ref": "v0.9.0",
+      "deprecated": { "message": "Renamed", "replacedBy": "greet" }
+    }
   ]
 }
 ```
 
-Each entry has a `name` and exactly one source. Field names are forgiving:
-`npm` / `package`, `repo` / `git` / `repository` with `path` / `subdir` and
-`ref` / `branch` / `tag` / `commit`, or `url` / `tarball`. An entry's
-`permissions` are what the access report holds the code against; `reviewed`
-is a maintainer's word that the gate honours for medium risk.
+**`version: 1` is a promise, and it is kept.** An index that names its format
+is checked against it in full, and refused as a whole when it breaks one rule:
+a bad entry may be the one that was tampered with. The error says which entry
+and which field. Format 1 asks of every entry:
+
+- `name`, `version`, `repo`, `path` and `ref`;
+- names unique, and one repository directory for one name;
+- `repo` a full git address, `path` relative to the repository's root (`"."`
+  for the root), `ref` not starting with `-`;
+- `commit`, when given, a full commit id;
+- `permissions` from the access report's vocabulary, each once;
+- a deprecated entry's `replacedBy` naming another entry of the index.
+
+In any format, the listing is taken at its word once the files are there: the
+`package.json`'s version has to be the entry's `version`, and HEAD its
+`commit`, or nothing lands. In format 1, `path` has to be the directory that
+holds the `package.json`. A deprecated entry is installed, and says so first.
+The manifest records the index it came from.
+
+An index without a `version` — a plain array, an object without one — is read
+as leniently as before: an entry needs a `name` and exactly one source.
+Field names are forgiving either way: `npm` / `package`, `repo` / `git` /
+`repository` with `path` / `subdir` and `ref` / `branch` / `tag`, or `url` /
+`tarball`. `commit` is never another word for `ref`: it is the commit the
+plugin has to be at — and what is fetched when the entry names no ref.
+
+An entry's `permissions` are what the access report holds the code against;
+`reviewed` is a maintainer's word that the gate honours for medium risk. The
+fields the framework does not read are kept as they are, on `entry.extra`, for
+the product's own — a site, a version floor, dependencies.
 
 ```typescript
 import { formatPluginIndex } from '@dyyz1993/xcli-core';

@@ -386,6 +386,66 @@ describe('the installer end to end', () => {
     expect(missing.message).toContain('It lists: notes, greet.');
   }, 60_000);
 
+  it('an index that declares its format is taken at its word: version and commit are checked', async () => {
+    const head = git(['rev-parse', 'HEAD'], repo);
+    const index = join(work, 'v1.json');
+    const writeIndex = (commit: string, version: string): void => {
+      writeFileSync(
+        index,
+        JSON.stringify({
+          version: 1,
+          updated: '2026-12-05T08:00:00Z',
+          plugins: [
+            {
+              name: 'notes',
+              version,
+              repo: remote,
+              path: 'packages/notes',
+              ref: 'main',
+              commit,
+              permissions: ['filesystem-write'],
+              reviewed: true,
+            },
+          ],
+        })
+      );
+    };
+
+    // The listing names another commit than the repository is at: nothing lands.
+    writeIndex('0'.repeat(40), '2.0.0');
+    const wrongCommit = await failure(target().install(`index:${index}#notes`));
+    expect(wrongCommit).toBeInstanceOf(api.PluginIntegrityError);
+    expect(wrongCommit.message).toBe(
+      `"notes" is at commit ${head}; the listing says ${'0'.repeat(40)}`
+    );
+    expect(plugins()).toEqual([]);
+
+    // Nor for a version the plugin does not have.
+    writeIndex(head, '9.9.9');
+    const wrongVersion = await failure(target().install(`index:${index}#notes`));
+    expect(wrongVersion).toBeInstanceOf(api.PluginIntegrityError);
+    expect(wrongVersion.message).toBe('"notes" is version 2.0.0; the listing says 9.9.9');
+    expect(plugins()).toEqual([]);
+
+    writeIndex(head, '2.0.0');
+    const installed = await target().install(`index:${index}#notes`);
+    expect(installed.name).toBe('notes');
+    expect(installed.resolved).toEqual({ commit: head, ref: 'main', version: '2.0.0', index });
+    expect((await target().get('notes'))?.resolved.index).toBe(index);
+  }, 60_000);
+
+  it('a listing of a format this does not know is refused whole', async () => {
+    const index = join(work, 'v9.json');
+    writeFileSync(index, JSON.stringify({ version: 9, plugins: [{ name: 'notes' }] }));
+
+    const refused = await failure(target().loadIndex(index));
+
+    expect(refused).toBeInstanceOf(api.PluginSourceError);
+    expect(refused.message).toContain(
+      'Plugin index says version 9; this installer reads version 1'
+    );
+  });
+
   it('a kind a product registered gets the same steps as the built-ins', async () => {
     // As in docs/plugin-target().md: a tarball from the product's own service.
     target().sources.register(

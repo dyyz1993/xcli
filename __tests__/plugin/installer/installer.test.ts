@@ -17,6 +17,7 @@ import { dirname, join } from 'node:path';
 import { PluginAccessConfirmationRequiredError } from '../../../src/plugin/access-gate.js';
 import {
   PluginAlreadyInstalledError,
+  PluginIntegrityError,
   PluginInvalidError,
   PluginNotInstalledError,
 } from '../../../src/plugin/installer/errors.js';
@@ -392,6 +393,179 @@ describe('install — what plugins can import', () => {
       'a plugin there that imports zod by name may not load'
     );
     expect(readFileSync(join(pluginsDir, 'node_modules'), 'utf8')).toBe('not a directory');
+  });
+});
+
+describe('what a listing says is checked once the files are there', () => {
+  const HEAD = 'a'.repeat(40);
+  const OTHER = 'b'.repeat(40);
+  const ENTRY = {
+    name: 'tools',
+    version: '1.2.3',
+    repo: 'https://git.example.com/acme/plugins',
+    path: 'packages/tools',
+    ref: 'v1.2.3',
+  };
+  const listing = (
+    extra: Record<string, unknown> = {}
+  ): {
+    version: number;
+    plugins: Record<string, unknown>[];
+  } => ({ version: 1, plugins: [{ ...ENTRY, ...extra }] });
+  const atHead = (pkg: { name: string; version?: string } | undefined = ENTRY) =>
+    fakeGit({ commit: HEAD, files: { 'index.js': QUIET }, pkg });
+  const fromListing = (
+    target: PluginInstaller,
+    index: { plugins: Record<string, unknown>[] },
+    options: Parameters<PluginInstaller['install']>[1] = {}
+  ): Promise<unknown> => target.install({ type: 'index', index, name: 'tools' }, options);
+
+  it('the version has to be the one the listing names, or nothing lands', async () => {
+    const error = await fromListing(
+      installer({ sources: { git: atHead().acquirer } }),
+      listing({ version: '9.9.9' })
+    ).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(PluginIntegrityError);
+    expect((error as Error).message).toBe('"tools" is version 1.2.3; the listing says 9.9.9');
+    expect(entries()).toEqual([]);
+  });
+
+  it('and so does the commit', async () => {
+    const refused = await fromListing(
+      installer({ sources: { git: atHead().acquirer } }),
+      listing({ commit: OTHER })
+    ).catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(PluginIntegrityError);
+    expect((refused as Error).message).toBe(
+      `"tools" is at commit ${HEAD}; the listing says ${OTHER}`
+    );
+    expect(entries()).toEqual([]);
+
+    const installed = await fromListing(
+      installer({ sources: { git: atHead().acquirer } }),
+      listing({ commit: HEAD })
+    );
+    expect((installed as { resolved: Record<string, string> }).resolved.commit).toBe(HEAD);
+  });
+
+  it('in a declared format, the path is the directory that holds the package.json', async () => {
+    const bare = fakeGit({ commit: HEAD, files: { 'index.js': QUIET } });
+
+    const error = await fromListing(
+      installer({ sources: { git: bare.acquirer } }),
+      listing()
+    ).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(PluginInvalidError);
+    expect((error as Error).message).toBe(
+      '"tools" has no package.json: in index format 1 the path is the directory that holds one'
+    );
+    expect(entries()).toEqual([]);
+  });
+
+  it('a deprecated entry is disclosed on paper and installed', async () => {
+    const streams = quietIo();
+
+    const installed = (await fromListing(
+      installer({ sources: { git: atHead().acquirer }, io: streams.io }),
+      listing({ deprecated: { message: 'Renamed' } })
+    )) as { warnings: string[] };
+
+    expect(installed.warnings).toContain('"tools" is deprecated by its listing: Renamed.');
+    expect(streams.said()).toContain('"tools" is deprecated by its listing: Renamed');
+    expect(entries()).toEqual(['.installed-plugins.json', 'tools']);
+  });
+
+  it('the manifest records where the listing came from', async () => {
+    const index = join(tempDir, 'plugins.json');
+    writeFileSync(index, JSON.stringify(listing()));
+
+    const installed = (await installer({ sources: { git: atHead().acquirer } }).install(
+      `index:${index}#tools`
+    )) as { resolved: Record<string, unknown> };
+
+    expect(installed.resolved).toEqual({ commit: HEAD, ref: 'v1.2.3', version: '1.2.3', index });
+    const { plugins } = JSON.parse(
+      readFileSync(join(pluginsDir, '.installed-plugins.json'), 'utf8')
+    ) as { plugins: { resolved: { index: string } }[] };
+    expect(plugins.map((p) => p.resolved.index)).toEqual([index]);
+  });
+});
+
+describe('the name option', () => {
+  const git = () =>
+    fakeGit({
+      commit: 'a'.repeat(40),
+      files: { 'index.js': QUIET },
+      pkg: { name: '@acme/tools', version: '1.0.0' },
+    });
+
+  it('names the plugin, whatever its package is called', async () => {
+    const plugin = await installer({ sources: { git: git().acquirer } }).install(
+      'github:acme/tools',
+      {
+        name: 'renamed',
+      }
+    );
+
+    expect(plugin.name).toBe('renamed');
+    expect(plugin.packageName).toBe('@acme/tools');
+    expect(plugin.path).toBe(join(pluginsDir, 'renamed'));
+    expect((await installer().get('renamed'))?.name).toBe('renamed');
+  });
+
+  it('is what is checked against the installed plugins before anything is fetched', async () => {
+    const source = git();
+    const target = installer({ sources: { git: source.acquirer } });
+    await target.install('github:acme/tools', { name: 'renamed' });
+    const fetches = source.calls.length;
+
+    const error = await target
+      .install('github:acme/tools', { name: 'renamed' })
+      .catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(PluginAlreadyInstalledError);
+    expect(source.calls).toHaveLength(fetches);
+  });
+});
+
+describe('requireMetadata', () => {
+  const git = (withMetadata: boolean) =>
+    fakeGit({
+      commit: 'a'.repeat(40),
+      files: { 'index.js': QUIET },
+      pkg: { name: 'tools', acme: withMetadata ? { site: 'https://example.com' } : undefined },
+    });
+
+  it('a plugin without the metadata is refused, not warned about', async () => {
+    const error = await installer({
+      sources: { git: git(false).acquirer },
+      metadataField: 'acme',
+      requireMetadata: true,
+    })
+      .install('github:acme/tools')
+      .catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(PluginInvalidError);
+    expect((error as Error).message).toBe(
+      '"tools" has no "acme" metadata in its package.json, and this installer requires it'
+    );
+    expect(entries()).toEqual([]);
+  });
+
+  it('one with it installs; without the option the old warning stands', async () => {
+    const strict = installer({
+      sources: { git: git(true).acquirer },
+      metadataField: 'acme',
+      requireMetadata: true,
+    });
+    expect((await strict.install('github:acme/tools')).name).toBe('tools');
+    await strict.uninstall('tools');
+
+    const lenient = installer({ sources: { git: git(false).acquirer }, metadataField: 'acme' });
+    const plugin = await lenient.install('github:acme/tools');
+    expect(plugin.warnings).toEqual(['No acme metadata in package.json']);
   });
 });
 

@@ -41,6 +41,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     运行的那份（产品升级后框架换了位置），绝不新建，同名的真实目录也从不替换
   - `linkPluginRuntime(dirs, options?)` 导出，需要时可自行调用；链接失败不阻塞安装，
     记在 `plugin.warnings` 里
+- 静态索引按「索引自己声明的格式」校验：
+  - 顶层对象带 `version` 时整份严格校验（格式 1：条目必填 `name / version / repo / path / ref`，
+    `name` 与 `repo + path` 各自唯一，`path` 相对路径（仓库根写 `"."`），`ref` 不以 `-` 开头，
+    `commit` 是 40 位提交号，`permissions` 取自访问面报告的词表，弃用条目的 `replacedBy` 必须在册）；
+    违反任一条**拒绝整份索引**并指出第几条、哪个字段。`version` 不是 1 同样整份拒绝
+  - 取回文件后核对清单说的话：`package.json.version` 必须等于条目的 `version`，HEAD 必须等于
+    条目的 `commit`，否则 `PluginIntegrityError`、不落盘
+  - `commit` 不再是 `ref` 的别名：它表示「插件必须在的这个提交」；条目没给 `ref` 时按它去取
+  - 条目里框架不读的字段原样保留在 `entry.extra`；`deprecated` 条目照常安装，先在输出里说明
+  - 清单记录索引的来源（`resolved.index`）
+- `install(source, { name })`：给插件起一个与包名无关的名字（CLI 的 `--name`）
+- `PluginInstaller({ requireMetadata: true })`：`package.json` 没有元数据字段的插件拒绝安装，
+  而不是只警告
 - `exports` 增加 `require` 和 `default` 条件：CommonJS 插件可以 `require('@dyyz1993/xcli-core')`
   （Node 20.19+ / 22.12+ 支持 require ESM；更早的版本报 `ERR_REQUIRE_ESM`，而不是以前误导性的
   「找不到模块」）
