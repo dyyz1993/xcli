@@ -578,28 +578,43 @@ export class Core {
     const mode = ctx.output.mode;
 
     if (isCommandResult(result)) {
-      if (mode === 'json' || mode === 'yaml') {
-        console.log(outputFormatter.format(result.data, { mode, color: false, emoji: false }));
-        if (result.tips?.length) {
-          for (const t of result.tips) {
-            const icon = t.level === 'warn' ? '⚠️' : t.level === 'error' ? '❌' : '💡';
-            const label = t.label ? `[${t.label}] ` : '';
-            console.error(`${icon} ${label}${t.message}`);
-          }
-        }
-      } else {
+      // A failure (`fail()`) is reported the way an error thrown from the
+      // handler is: it says why on stderr and the run fails. It used to be
+      // printed as a result and exit with 0.
+      const failed = result.success === false;
+      if (failed && result.message) {
+        console.error(mode === 'json' || mode === 'yaml' ? result.message : `❌ ${result.message}`);
+      }
+      const structured = mode === 'json' || mode === 'yaml';
+      const tips = result.tips?.length ? result.tips : [];
+      // In text mode a failure has no result to show; in json and yaml the data
+      // is what a script reads, and stays where it was.
+      if (!failed || structured) {
         console.log(
-          outputFormatter.format(result.data, { mode: 'text', color: true, emoji: true })
+          outputFormatter.format(
+            result.data,
+            structured
+              ? { mode, color: false, emoji: false }
+              : { mode: 'text', color: true, emoji: true }
+          )
         );
-        if (result.tips?.length && ctx.output.showTips) {
-          for (const t of result.tips) {
-            const icon = t.level === 'warn' ? '⚠️' : t.level === 'error' ? '❌' : '💡';
-            const label = t.label ? `[${t.label}] ` : '';
+      }
+      if (tips.length && (structured || ctx.output.showTips)) {
+        for (const t of tips) {
+          const icon = t.level === 'warn' ? '⚠️' : t.level === 'error' ? '❌' : '💡';
+          const label = t.label ? `[${t.label}] ` : '';
+          if (structured) {
+            console.error(`${icon} ${label}${t.message}`);
+          } else {
             console.log(`  ${icon} ${label}${t.message}`);
           }
         }
       }
-    } else if (typeof result === 'string') {
+      pipeline.exitCode = failed ? 1 : 0;
+      await next();
+      return;
+    }
+    if (typeof result === 'string') {
       console.log(result);
     } else if (typeof result === 'object') {
       console.log(outputFormatter.format(result, { mode, color: false, emoji: false }));

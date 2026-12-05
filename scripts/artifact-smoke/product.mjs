@@ -9,16 +9,19 @@ const { Core, PluginInstaller } = framework;
 const pluginsDir = process.env.PLUGINS_DIR;
 const src = process.env.SRC;
 
-let failed = 0;
-const check = (label, holds, detail = '') => {
-  console.error(`${holds ? 'PASS' : 'FAIL'}  ${label}${detail ? `  —  ${detail}` : ''}`);
-  if (!holds) failed++;
-};
-
 // What the CLI prints is captured, so that each command's output can be read.
 const said = [];
+const errored = [];
 const log = console.log;
+const error = console.error;
 console.log = (...parts) => said.push(parts.map(String).join(' '));
+console.error = (...parts) => errored.push(parts.map(String).join(' '));
+
+let failed = 0;
+const check = (label, holds, detail = '') => {
+  error(`${holds ? 'PASS' : 'FAIL'}  ${label}${detail ? `  —  ${detail}` : ''}`);
+  if (!holds) failed++;
+};
 
 try {
   const installer = new PluginInstaller({ pluginsDir, productName: 'acme' });
@@ -74,10 +77,20 @@ try {
     );
   }
 
-  // A handler's failure — `fail()` from the framework — is the next pull request's.
+  // A failure the plugin returns through a runtime import of the framework:
+  // the run fails, and it says why, as an error thrown from the handler would.
+  said.length = 0;
+  errored.length = 0;
+  const code = await core.run(['ts-hello', '--name', 'nobody']);
+  check(
+    "a plugin's fail() fails the run and says why on stderr",
+    code === 1 && errored.join('\n').includes('nobody to greet') && !said.join('\n').includes('✅'),
+    `exit ${code}; stderr: ${errored.join(' | ').slice(0, 160)}`
+  );
 } finally {
   console.log = log;
+  console.error = error;
 }
 
-console.error(failed ? `${failed} check(s) failed` : 'every check passed');
+error(failed ? `${failed} check(s) failed` : 'every check passed');
 process.exit(failed ? 1 : 0);

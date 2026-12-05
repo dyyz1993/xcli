@@ -543,21 +543,25 @@ site.command('admin-only', {
 ### Error Handling
 
 ```typescript
-import { fail } from '@dyyz1993/xcli-core';
+import { fail, ok } from '@dyyz1993/xcli-core';
 
 site.command('risky-command', {
   description: 'Command that might fail',
   scope: 'project',
   handler: async (params) => {
     try {
-      const result = await riskyOperation(params);
-      return { ok: true, data: result };
+      return ok(await riskyOperation(params));
     } catch (error) {
       return fail('Operation failed: ' + error.message);
     }
   },
 });
 ```
+
+A failed result makes the run exit with code 1 and says why on stderr, as an
+error thrown from the handler does. In `--json` and `--yaml` mode the data
+stays on stdout, where a script reads it. (Before 0.20.0 a failure was printed
+like a success and exited with 0.)
 
 ### Async Initialization
 
