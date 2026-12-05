@@ -177,6 +177,8 @@ await core.loader.loadPlugin(plugin.path);
 
 Each install is checked and passes the access gate before it is moved into
 place, and a manifest next to the plugins records where each one came from.
+An installed plugin can import the framework by name and use `zod` from
+wherever it was installed; installing links both into the plugins directory.
 Sources, several plugins in one repository, source kinds of your own and the
 errors are in [Plugin Installer](./docs/plugin-installer.md).
 

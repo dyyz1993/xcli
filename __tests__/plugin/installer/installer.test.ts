@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   utimesSync,
@@ -20,6 +21,7 @@ import {
   PluginNotInstalledError,
 } from '../../../src/plugin/installer/errors.js';
 import { PluginInstaller } from '../../../src/plugin/installer/installer.js';
+import { runtimePackages } from '../../../src/plugin/plugin-runtime.js';
 import type {
   GitSource,
   InstallIo,
@@ -100,8 +102,13 @@ function installer(
   return new PluginInstaller({ pluginsDir, io: quietIo().io, ...options });
 }
 
+/** Plugins, the manifest and what a failed or running install left; `node_modules` is asserted on its own below. */
 function entries(): string[] {
-  return existsSync(pluginsDir) ? readdirSync(pluginsDir).sort() : [];
+  return existsSync(pluginsDir)
+    ? readdirSync(pluginsDir)
+        .filter((name) => name !== 'node_modules')
+        .sort()
+    : [];
 }
 
 describe('constructor', () => {
@@ -335,6 +342,56 @@ describe('install — a kind a product registered', () => {
 
     expect(target.sources.kinds()).toEqual(['git', 'npm', 'local', 'url', 'mirror']);
     expect((await target.install('mirror:x')).name).toBe('from-x');
+  });
+});
+
+describe('install — what plugins can import', () => {
+  const linkTo = (name: string): string | null => {
+    const link = join(pluginsDir, 'node_modules', ...name.split('/'));
+    return existsSync(link) ? realpathSync(link) : null;
+  };
+
+  it('links the framework and what it runs with next to the plugins', async () => {
+    const source = join(tempDir, 'greet');
+    writePlugin(source, { 'index.js': QUIET }, { name: 'greet' });
+
+    const plugin = await installer().install({ type: 'local', dir: source });
+
+    for (const pkg of runtimePackages()) {
+      expect(linkTo(pkg.name), pkg.name).toBe(realpathSync(pkg.dir));
+    }
+    expect(plugin.warnings).not.toContainEqual(expect.stringContaining('Could not link'));
+  });
+
+  it('links nothing for an install that is refused', async () => {
+    const git = fakeGit({
+      commit: 'a'.repeat(40),
+      files: { 'index.js': HOSTILE },
+      pkg: { name: 'risky' },
+    });
+
+    await expect(
+      installer({ sources: { git: git.acquirer } }).install('github:acme/risky')
+    ).rejects.toBeInstanceOf(PluginAccessConfirmationRequiredError);
+
+    expect(existsSync(join(pluginsDir, 'node_modules'))).toBe(false);
+  });
+
+  it('a link that cannot be made is a warning on the plugin, not a failed install', async () => {
+    mkdirSync(pluginsDir);
+    // Something in the way that is no directory: nobody's to remove.
+    writeFileSync(join(pluginsDir, 'node_modules'), 'not a directory');
+    const source = join(tempDir, 'greet');
+    writePlugin(source, { 'index.js': QUIET }, { name: 'greet' });
+
+    const plugin = await installer().install({ type: 'local', dir: source });
+
+    expect(plugin.name).toBe('greet');
+    expect(plugin.warnings.join('\n')).toContain('Could not link zod into');
+    expect(plugin.warnings.join('\n')).toContain(
+      'a plugin there that imports zod by name may not load'
+    );
+    expect(readFileSync(join(pluginsDir, 'node_modules'), 'utf8')).toBe('not a directory');
   });
 });
 

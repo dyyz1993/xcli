@@ -24,8 +24,9 @@ plugins live in; the framework does the rest, the same way for every source:
 2. the files are checked — an `index.ts` or `index.js` where the loader looks;
 3. the access report is made and the gate asks, unless the risk is low, the
    plugin is local, or consent was given;
-4. the staging directory is renamed into place; a failed install leaves
-   nothing behind;
+4. the staging directory is renamed into place, and the plugins directory
+   gets the links plugins import the framework and `zod` through; a failed
+   install leaves nothing behind;
 5. where the plugin came from and which exact version it is — a commit, a
    version, a digest — is written to the manifest, so updates and removals
    need nothing else.
@@ -55,6 +56,12 @@ After installing, the plugin is where the loader looks:
 const plugin = await installer.install('github:acme/greet');
 await core.loader.loadPlugin(plugin.path);
 ```
+
+An installed plugin can import the framework by name and use `zod` from
+wherever it was installed: the install puts `node_modules/<package>` links in
+the plugins directory, to the framework and to the packages it runs with.
+[What a plugin can import](./plugin-system.md#what-a-plugin-can-import) has
+the details.
 
 ## Installing
 
@@ -294,8 +301,11 @@ without matching on message text:
 ## What the installer does not do
 
 - It runs no build scripts: a plugin that has to be built must arrive built.
-- It installs no dependencies: what a plugin imports beyond the framework is
-  the plugin's to bring, or the product's to provide next to the plugins.
+- It downloads no dependencies. What a plugin may need from the framework —
+  the framework itself and the packages it runs with, `zod` among them — is
+  reachable from the plugins directory as links to the copies this process
+  runs. Anything else a plugin imports is its own to bring, or the product's
+  to provide.
 - It does not load plugins. `install` puts files in place; loading is the
   loader's (`loadPlugin(path)` / `scanAndLoad(dirs)`), after the gate has
   let the plugin through.

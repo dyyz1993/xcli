@@ -198,6 +198,10 @@ export {
 } from './plugin/index.js';
 export type { AccessGateIo, AccessGateOptions } from './plugin/index.js';
 
+// What plugins may import from the framework, wherever they are installed
+export { linkPluginRuntime } from './plugin/plugin-runtime.js';
+export type { LinkOptions, RuntimeLinks, RuntimePackage } from './plugin/plugin-runtime.js';
+
 export type { ScopeDefinition, ScopeLevel, ScopeConfig } from './command/scope.js';
 export { DEFAULT_SCOPE as DEFAULT_GENERIC_SCOPE } from './command/scope.js';
 

@@ -15,19 +15,27 @@ import type {
   PluginMeta,
 } from './protocol/plugin-protocol.js';
 import { SiteInstanceImpl, DEFAULT_SCOPE } from './protocol/plugin-protocol.js';
-import { resolve, isAbsolute, extname, basename, dirname, join } from 'path';
+import { resolve, isAbsolute, extname, basename, dirname, join, sep } from 'path';
 import { createJiti } from 'jiti';
-import { fileURLToPath } from 'url';
+import { pathToFileURL } from 'url';
 import { readdirSync, readFileSync, statSync } from 'fs';
 import { CompositeStorage } from './plugin-storage.js';
 import { PluginInstance } from './plugin-instance.js';
 import type { PluginStatus } from './plugin-instance.js';
+// The framework as this process runs it — what a plugin imports by name. The
+// import is circular by nature: the entry re-exports this file. It is only
+// read when a plugin is loaded, long after both have been evaluated.
+import * as framework from './index.js';
+import { FRAMEWORK_PACKAGE, linkPluginRuntime } from './plugin/plugin-runtime.js';
 export type { PluginStatus, PluginLoaderHost } from './plugin-instance.js';
 
 interface CoreHost {
   readonly config: {
     readonly name: string;
+    /** the product's own package for the API, when plugins import it under that name */
     readonly pluginPackageName?: string;
+    /** directories the product keeps plugins in */
+    readonly pluginDirs?: readonly string[];
   };
   readonly storageDir: string;
   readonly configDir: string;
@@ -271,6 +279,7 @@ export class PluginLoader {
     }
 
     const id = explicitId ?? derivePluginId(importPath);
+    this.keepRuntimeReachable(importPath);
 
     const existing = this.plugins.get(id);
     if (existing) {
@@ -287,16 +296,16 @@ export class PluginLoader {
     try {
       let plugin: Record<string, unknown> | undefined;
 
-      const packageName = this.core.config.pluginPackageName ?? this.core.config.name;
-      const coreEntryPath = resolve(dirname(fileURLToPath(import.meta.url)), '../index.ts');
       const jiti = createJiti(import.meta.url, {
         interopDefault: true,
-        alias: { [packageName]: coreEntryPath },
+        // A plugin's `import '@dyyz1993/xcli-core'` is the framework that is
+        // already running, whatever directory the plugin is in.
+        virtualModules: this.frameworkModules(),
       });
       if (extname(importPath) === '.ts') {
         plugin = await jiti.import(importPath);
       } else {
-        plugin = await import(`file://${importPath}`);
+        plugin = await import(pathToFileURL(importPath).href);
       }
 
       const setup = plugin?.default ?? plugin;
@@ -323,6 +332,35 @@ export class PluginLoader {
     }
     await instance.unmount();
     this.plugins.delete(pluginId);
+  }
+
+  /** The names a TypeScript plugin knows the framework under, each for the running one. */
+  private frameworkModules(): Record<string, unknown> {
+    const productName = this.core.config.pluginPackageName;
+    return productName && productName !== FRAMEWORK_PACKAGE
+      ? { [FRAMEWORK_PACKAGE]: framework, [productName]: framework }
+      : { [FRAMEWORK_PACKAGE]: framework };
+  }
+
+  /**
+   * Keep what the installer linked into the plugins directory a plugin is
+   * loaded from pointing at the framework this process runs
+   * (`linkPluginRuntime`); a product upgrade moves the framework. Nothing is
+   * added: a directory without links stays exactly as it is. Only the
+   * directories the product declared are looked at, and nothing here may keep
+   * a plugin from loading.
+   */
+  private keepRuntimeReachable(importPath: string): void {
+    const pluginDir = dirname(resolve(importPath));
+    const owners = (this.core.config.pluginDirs ?? [])
+      .map((dir) => resolve(dir))
+      .filter((dir) => pluginDir === dir || pluginDir.startsWith(dir + sep));
+    if (owners.length === 0) return;
+    try {
+      linkPluginRuntime(owners, { create: false });
+    } catch {
+      // bookkeeping; the plugin's own error, if any, says more
+    }
   }
 
   // eslint-disable-next-line require-await
@@ -543,6 +581,15 @@ export class PluginLoader {
     const result: ScanResult = { loaded: [], failed: [], skipped: [] };
     const seenNames = new Set<string>();
 
+    // These are the product's plugins directories: the links the installer put
+    // there are kept pointing at the framework this process runs (see
+    // keepRuntimeReachable). None are added. Best effort.
+    try {
+      linkPluginRuntime(dirs, { create: false });
+    } catch {
+      // a plugin that cannot import something says so when it is loaded
+    }
+
     for (const dir of dirs) {
       let entries: string[];
       try {
@@ -553,6 +600,10 @@ export class PluginLoader {
 
       for (const entry of entries) {
         if (ignoreDotFiles && entry.startsWith('.')) {
+          continue;
+        }
+        // where what plugins import from the framework is linked, not a plugin
+        if (entry === 'node_modules') {
           continue;
         }
 

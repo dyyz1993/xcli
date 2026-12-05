@@ -32,6 +32,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   安装前静态扫描插件源码会用到的 Node 能力（shell、动态代码、环境变量、文件、网络、进程等），
   风险高的插件在安装前须经确认；`metadataField`、`infrastructureHosts`、`declaredPermissions`、
   `productName` 均由调用方传入
+- 装好的插件能 import 到框架和 `zod`（之前在产品自己的插件目录里两者都找不到，只有插件目录恰好在
+  某个 `node_modules` 之下时才能加载）：
+  - 加载器把**正在运行的那份**框架交给插件：插件里 `import { fail, ok } from '@dyyz1993/xcli-core'`
+    拿到的就是当前进程的框架，不是第二份拷贝，与插件在哪个目录无关
+  - 安装器安装后在 `<pluginsDir>/node_modules/<package>` 放链接，指向框架和框架运行时所用的包
+    （`zod`、`ws`、`jiti`），不下载任何东西；加载器从插件目录加载时只把这些链接重新指到当前
+    运行的那份（产品升级后框架换了位置），绝不新建，同名的真实目录也从不替换
+  - `linkPluginRuntime(dirs, options?)` 导出，需要时可自行调用；链接失败不阻塞安装，
+    记在 `plugin.warnings` 里
+- `exports` 增加 `require` 和 `default` 条件：CommonJS 插件可以 `require('@dyyz1993/xcli-core')`
+  （Node 20.19+ / 22.12+ 支持 require ESM；更早的版本报 `ERR_REQUIRE_ESM`，而不是以前误导性的
+  「找不到模块」）
+- `createDebugHost()` 增加 `pluginPackageName` 选项
 
 ### Removed
 
@@ -81,8 +94,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `requireLogin()` 的登录提示不再默认写 `xcli <site> login`：站点由 `createSite()` 创建时
     使用 `core.config.name`，直接 `new SiteInstanceImpl()` 且未传第三个参数时提示为
     `<site> login --username ...`
+  - 加载器只把 `pluginPackageName` 指定的包名映射到框架，不再回退到 CLI 自己的 `name`
+    （这个回退指向的文件从来不存在，从没生效过；留着还可能盖住同名的真实包）
   - `generateSiteHelp()` 不再默认 `cliName: 'xcli'`；未传时提示为 `Use '<site> <command> --help'`
   - 排错提示（`generateTips`）不再出现 `~/.xcli/storage/...` 和 `xcli <site> login`
+
+### Fixed
+
+- 插件在运行时 import 框架包名时加载失败：加载器给 jiti 的别名指向 `<包根>/index.ts`，这个文件
+  从来不存在（源码在 `src/index.ts`，产物在 `dist/index.js`）
+- 插件路径里有空格、`#` 或 `%` 时加载失败（原来直接拼 `file://` + 路径，现在走 `pathToFileURL`）
 
 ## [0.19.2] - 2026-12-05
 

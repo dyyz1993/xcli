@@ -25,6 +25,7 @@ import { acquireLocal } from './local.js';
 import { readManifest, removeManifestEntry, upsertManifestEntry } from './manifest.js';
 import { acquireNpm } from './npm.js';
 import { findIndexEntry, loadPluginIndex } from './plugin-index.js';
+import { linkPluginRuntime } from '../plugin-runtime.js';
 import {
   describePluginSource,
   normalizePluginSource,
@@ -402,7 +403,14 @@ export class PluginInstaller {
       // A directory has no commit or version of its own: its files are what it is.
       ...(source.type === 'local' ? { tree: treeDigest(context.stagingDir) } : {}),
     };
-    const warnings = [...(verify.warnings ?? []), ...(acquired.warnings ?? [])];
+    // So the plugin can import the framework and `zod` once it is in place.
+    // Nothing is downloaded: the links point at what this process runs with.
+    const runtime = linkPluginRuntime([this.pluginsDir]);
+    const warnings = [
+      ...(verify.warnings ?? []),
+      ...(acquired.warnings ?? []),
+      ...runtime.warnings,
+    ];
     const installedAt = new Date().toISOString();
 
     const target = join(this.pluginsDir, name);
