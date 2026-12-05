@@ -61,6 +61,16 @@ export interface CommandContext {
   site: SiteInstance;
   cliName: string;
   tips: TipCollector;
+  /**
+   * Host-injected members: executors put these on every context at runtime.
+   * Only members that make sense for any host are declared here; a
+   * host-domain object such as `page` is not — hosts augment CommandContext
+   * with their own typed members instead.
+   */
+  cdpEndpoint?: string;
+  sessionId?: string;
+  waitForHuman?(options: { reason: string; timeout?: number }): Promise<{ solved: boolean }>;
+  detectAntiBot?(): Promise<unknown>;
 }
 
 export type ContextExtender = (
@@ -187,9 +197,19 @@ export interface SiteInstance {
       parameters?: P;
       result?: R;
       requiresLogin?: boolean;
+      loginRequired?: 'none' | 'optional' | 'required';
       examples?: Array<{ cmd: string; description: string }>;
       tips?: string[];
-      handler: (params: z.infer<P>, ctx: CommandContext) => Promise<z.infer<R>>;
+      // Return widened to the framework's own ok()/fail() contract: handlers
+      // produce CommandResult (or a bare record wrapped at runtime), never a
+      // bare z.infer<R> — the strict form made every result-schema-bearing
+      // plugin fail typecheck (#55).
+      handler: (
+        params: z.infer<P>,
+        ctx: CommandContext
+      ) => Promise<
+        CommandResult<z.infer<R>> | CommandResult<unknown> | z.infer<R> | Record<string, unknown>
+      >;
     }
   ): SiteInstance;
 
@@ -314,9 +334,15 @@ export class SiteInstanceImpl implements SiteInstance {
       parameters?: P;
       result?: R;
       requiresLogin?: boolean;
+      loginRequired?: 'none' | 'optional' | 'required';
       examples?: Array<{ cmd: string; description: string }>;
       tips?: string[];
-      handler: (params: z.infer<P>, ctx: CommandContext) => Promise<z.infer<R>>;
+      handler: (
+        params: z.infer<P>,
+        ctx: CommandContext
+      ) => Promise<
+        CommandResult<z.infer<R>> | CommandResult<unknown> | z.infer<R> | Record<string, unknown>
+      >;
     }
   ): SiteInstance {
     const existing = this.commands.get(name);
@@ -533,9 +559,15 @@ export class GroupedSiteInstance implements SiteInstance {
       parameters?: P;
       result?: R;
       requiresLogin?: boolean;
+      loginRequired?: 'none' | 'optional' | 'required';
       examples?: Array<{ cmd: string; description: string }>;
       tips?: string[];
-      handler: (params: z.infer<P>, ctx: CommandContext) => Promise<z.infer<R>>;
+      handler: (
+        params: z.infer<P>,
+        ctx: CommandContext
+      ) => Promise<
+        CommandResult<z.infer<R>> | CommandResult<unknown> | z.infer<R> | Record<string, unknown>
+      >;
     }
   ): SiteInstance {
     if (!cmd.result) {
