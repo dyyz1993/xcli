@@ -10,8 +10,12 @@ WebSocket、输出格式化、脚手架、RC 配置。任何需要插件的 CLI 
 - 2026-12-05 从 `dyyz1993/mpage` 的 `packages/core` 用 `git subtree split` 剥离成独立仓库，历史保留（75 个提交）。
 - **npm 包名不变**：仍是 `@dyyz1993/xcli-core`，只搬仓库位置。
 - 版本：0.19.x 是剥离时的状态（`0.19.2` 是本仓库发的第一个版本，2026-12-05，代码同 0.19.1）。
-  **`0.20.0` 已于同日发布**：目录全部由调用方传入、安装器只有这一份实现——本手册描述的就是这个
-  状态，做了什么见 `CHANGELOG.md` 的 0.20.0 一节。
+  **`0.20.0` 已于同日发布**：目录全部由调用方传入、安装器只有这一份实现——做了什么见
+  `CHANGELOG.md` 的 0.20.0 一节。
+- **仓库里现在是两个包**（PR #21）：根上仍是 `@dyyz1993/xcli-core`；`packages/create-xcli` 是脚手架
+  `npm create xcli`，2026-12-05 从 `dyyz1993/mpage` 搬来，那边从此不再发它。模板本身一直在 core 里
+  （`src/scaffold/`），`create-xcli` 只是包在模板外面的一层命令行。
+- 版本 `0.21.0`（PR #21）：模板生成的项目依赖 `{{coreRange}}`——见 §2⑥。**是否已发布以 npm 为准。**
 
 ## 1. 铁律（owner 定调；带引号的是原话）
 
@@ -69,8 +73,13 @@ WebSocket、输出格式化、脚手架、RC 配置。任何需要插件的 CLI 
 
 - PR 和 push：Node 20 / 22 / 24 各跑 `build`、`typecheck`、`lint`、`test`，最后跑 `test:artifact`——
   用 `dist/` 在纯 Node 进程里加载 TS / ESM / CJS 三种插件。Vitest 读不到 `dist/`，产物只能这样验。
-- 发版：`.github/workflows/publish.yml`，推 `v<版本号>` tag 触发，tag 必须等于 `package.json` 的版本。
-  走 npm Trusted Publishing（OIDC），**没有、也不要配 `NPM_TOKEN`**。
+- 同一次 CI 还有五个 `Scaffold <模板>` 任务（PR #21）：用构建出的 `create-xcli` 生成项目，第二次必须
+  拒绝且什么都不写，`npm install`（框架用本仓库 `npm pack` 出来的包，不从 registry 取），再
+  `npm run build`（插件模板改为类型检查）和 `node <bin> --help`。脚本是
+  `scripts/artifact-smoke/scaffold.mjs`，每个任务联网装一个模板的依赖。
+- 发版：`.github/workflows/publish.yml`，推 `v<版本号>` tag 发 core，推 `create-xcli-v<版本号>` tag 发
+  `create-xcli`，tag 必须等于各自 `package.json` 的版本。走 npm Trusted Publishing（OIDC），
+  **没有、也不要配 `NPM_TOKEN`**。
 
 ### ④ 发版 — 已做；以后怎么发
 
@@ -89,12 +98,26 @@ WebSocket、输出格式化、脚手架、RC 配置。任何需要插件的 CLI 
   tarball 核对哈希，并像产品那样在干净目录里 `npm install` 它、按包名 import 一次。本地 `npm view`
   可能有缓存，以 registry 为准（`curl -s https://registry.npmjs.org/@dyyz1993%2fxcli-core`）。
 - 发任何版本之前先核对：要发的树必须包含 npm 上现有版本已有的东西。
-- mpage 是另一个仓库：停发 core 的那一个 PR 已经合了，此外这里不动它——除非 owner 明确要求
-  （归档、把 `create-xcli` 搬过来，都是 owner 还没定的事）。
+- **两个包，两种 tag**（PR #21）：`v<版本号>` 发 core（根 `package.json`），`create-xcli-v<版本号>` 发
+  `create-xcli`（`packages/create-xcli/package.json`）；每个任务只认自己的前缀，tag 不等于自己
+  `package.json` 的版本就在发布前停。**先发 core**，等 npm 上能装到了，再推 `create-xcli` 的 tag：
+  它依赖 `^<core 的 major.minor>.0`。两个包各要 owner 一句放行。
+- **core 的版本号有两处**：根 `package.json` 和 `src/version.ts`。打包产物读不到 package.json，所以
+  `CORE_VERSION` 写在源码里；两处不一致时 `__tests__/unit/version.test.ts` 失败，产物冒烟还会从
+  构建里读回来核对。升版本号两处一起改。
+- **npm 的 Trusted Publisher 按包配置**：core 的那条已经验证过；`create-xcli` 第一次发之前，要 owner
+  在 npm 上给它也配一条——同一个仓库、同一个 `publish.yml`、不声明 environment。它以前是从 mpage
+  用 token 发的，那个 token 不要搬过来。
+- npm 上现有的 `create-xcli`（0.1.0–0.3.0）**全都装不上**：清单里的依赖是 `workspace:*`（实测
+  `npm install create-xcli@0.3.0` → `EUNSUPPORTEDPROTOCOL`）。本仓库里它的依赖写的是普通范围，
+  `pnpm-workspace.yaml` 的 `linkWorkspacePackages` 让 pnpm 在仓库内把它解析到根上那份。
+- mpage 是另一个仓库：停发 core 的那一个 PR 已经合了。归档它、把 `create-xcli` 搬过来，owner 已于
+  2026-12-05 晚放行；归档的进展以 §5 为准。
 
 ### ⑤ 已知的小尾巴（都没做，要动就单独立 PR）
 
-- `pnpm run typecheck` 只查 `src/`（`tsconfig.json` 的 `include`），测试文件没有被类型检查。
+- 根上的 `pnpm run typecheck` 只查 `src/`（`tsconfig.json` 的 `include`），根上的测试文件没有被类型
+  检查；`packages/create-xcli` 连它的测试一起查。
 - 框架里还留着几处浏览器领域的东西：RC 配置里的 `browser.executablePath` 和 `getChromiumPath`、
   `CommandContext` 上的 `cdpEndpoint` / `waitForHuman` / `detectAntiBot`、脚手架模板 `browser`。
   下游在用，删之前先问。
@@ -104,19 +127,41 @@ WebSocket、输出格式化、脚手架、RC 配置。任何需要插件的 CLI 
 - `metadataField` 默认 `'xcli'`，`createDebugHost()` 不传 `storageDir` 时用 `tmpdir()/xcli-debug`：
   这是框架自己的名字，不是产品名，暂时保留。
 
+### ⑥ 脚手架 — 已做（PR #21）
+
+- 模板在 core 里（`src/scaffold/templates/`，五个：`base` `minimal-plugin` `browser` `database`
+  `api`）；`create-xcli` 只是包在外面的一层命令行（`packages/create-xcli/`）。
+- 模板生成的项目依赖 `{{coreRange}}`：`^<core 的 major.minor>.0`，由 `CORE_VERSION` 得来。以前各模板
+  自己写范围，生成的项目依赖的是几个月前的框架。
+- `create-xcli` 的行为：不传 `--force` 时目标目录非空就什么都不写（每个模板都会替换它点名的每一个
+  文件）；`generateProject` 拒绝不是目录名的项目名；"下一步"只列生成的包真有的脚本。
+- 护栏：`__tests__/unit/scaffold.test.ts`（引擎 + 五个模板，生成的脚本逐个解析）、
+  `__tests__/unit/version.test.ts`、CI 里每个模板一个端到端任务（§2③）。写引擎的测试时注意：
+  `generate` 的 `targetDir` **就是项目目录**，往同一个目录生成两次，第二次全算"覆盖"、`files` 为空。
+- browser 模板生成的 `src/commands/index.ts` 曾一直被截断到第 16 行、编译不过（模板字符串里有个没转义
+  的反引号），是端到端第一次跑时发现的。
+- npm 上现有的 `create-xcli` 全都装不上，新的要等 owner 放行才发（§2④）。
+
 ## 3. 日常工作方式
 
 ```bash
 pnpm install            # 本仓库用 pnpm（lockfile 已入库；npm install 会撞 arborist 的 bug）
-pnpm run build          # tsup → dist/
-pnpm run typecheck
-pnpm run lint           # eslint + prettier（.eslintrc.cjs / .prettierrc 在仓库根）
-pnpm run test           # vitest，83 个文件 / 约 1930 条
+pnpm run build          # tsup → dist/；再建 packages/create-xcli
+pnpm run typecheck      # 根的 src/，和 packages/create-xcli（含它的测试）
+pnpm run lint           # eslint + prettier，覆盖 src/、__tests__/、packages/create-xcli、scripts/
+pnpm run test           # vitest，87 个文件 / 1988 条（根 + packages/create-xcli）
 pnpm run test:artifact  # 要先 build；用 dist/ 起一个产品，加载三种插件
+pnpm run test:scaffold  # 要先 build、要联网；五个模板各生成一个项目，装、建、跑（CI 里每个模板一个任务）
 ```
 
 - 四项全绿再提 PR；commit 首行 ≤ 80 字符，类型前缀（feat/fix/docs/chore/refactor/test）。
 - 在 worktree 里不要跑 `pnpm`：那里的 `node_modules` 是指向主检出的软链，直接用 `node_modules/.bin/<tool>`。
+  - prettier / eslint 要**在 worktree 目录里**跑：从别处拿绝对路径跑，主检出的 `.gitignore` 里那行 `tmp/`
+    会让 prettier 静默跳过 `/tmp` 下的所有文件，报"All matched files use Prettier code style"却什么都没查。
+  - 要在 worktree 里跑 `packages/create-xcli` 的测试，把
+    `packages/create-xcli/node_modules/@dyyz1993/xcli-core` 链到一个替身目录（一个 `package.json` 加一个
+    `export * from '<worktree>/src/index.ts'` 的 `index.ts`），这个路径是 git 忽略的。lockfile 用
+    `pnpm install --lockfile-only` 更新（在软链 `node_modules` 之前跑）。
 - **不在本机起浏览器。** 本仓库的测试都不起浏览器，保持这样——需要真浏览器的测试不属于框架。
 - 本机是远程桌面 + CI 机：`uptime` 1 分钟负载 > 18 时不要在本机构建或跑全量测试，交给 CI。
 - 进程清理只用 PID，不按名字 kill。
@@ -128,13 +173,14 @@ pnpm run test:artifact  # 要先 build；用 dist/ 起一个产品，加载三�
 
 - 不改任何下游产品的仓库；不改 `dyyz1993/mpage`（除非是 §2④ 的停发 PR，且先告诉 owner）
 - 不新增任何基于产品名的默认路径；不在仓库里写任何下游产品的名字
-- 不在本仓库放站点插件——那是产品/插件仓库的事；这里只有框架 + 脚手架模板
+- 不在本仓库放站点插件——那是产品/插件仓库的事；这里只有框架、脚手架模板和脚手架包
+  （`packages/create-xcli`）
 - 包名不改（`@dyyz1993/xcli-core`）
 
 ## 5. 相关仓库
 
 | 仓库 | 关系 |
 |---|---|
-| `dyyz1993/mpage` | 本仓库的来源；剥离后它依赖 npm 上的 core，不再发布这个包 |
+| `dyyz1993/mpage` | 本仓库的来源；剥离后它依赖 npm 上的 core，不再发布这个包，也不再发 `create-xcli`（2026-12-05 搬到了这里）。归档它 owner 已放行，做完会写在这里 |
 | 各下游产品的仓库 | 自己的那份安装器和 `.xcli` 路径在 core 0.20.0 发布后删除；由它们各自的会话负责，本仓库的 Agent 不碰 |
 | `dyyz1993/xcli-framework` `dyyz1993/xcli-v2` | 2026-05-03 的废弃实验（core 0.3.0），不要用、不要覆盖 |

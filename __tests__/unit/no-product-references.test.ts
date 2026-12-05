@@ -17,12 +17,14 @@ const NEEDLE = ['x', 'browser'].join('').toLowerCase();
 
 const ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 
-/** Directories are walked recursively; every other path is a single file. */
+/** Directories are walked recursively; every other path is a single file. A new top-level file or directory goes in here. */
 const SCAN = [
   'AGENTS.md',
   'package.json',
+  'pnpm-workspace.yaml',
   'src',
   '__tests__',
+  'packages',
   'docs',
   'scripts',
   '.github',

@@ -1,33 +1,47 @@
-# Publishes @dyyz1993/xcli-core to npm when a `v<version>` tag is pushed.
+# Publishes to npm when a version tag is pushed:
+#   - `v<version>` publishes @dyyz1993/xcli-core, the root of this repository;
+#   - `create-xcli-v<version>` publishes packages/create-xcli.
+# A tag has to equal the version its package.json states at the commit it
+# points at, or the job stops before publishing anything.
 #
-# No token: npm trusts this repository over OIDC. The package's Trusted
-# Publisher connection on npm names three things, and this file has to match
-# them exactly, or npm answers `403 … OIDC permission denied for this action`:
+# No token: npm trusts this repository over OIDC — configured once per
+# package. A package's Trusted Publisher connection on npm names three
+# things, and this file has to match them exactly, or npm answers
+# `403 … OIDC permission denied for this action`:
 #   - the workflow file name, `publish.yml`;
 #   - no `environment:` on the job;
 #   - `id-token: write` for the job, and Node 24, whose npm does trusted publishing.
 #
-# Before the first tag is pushed (AGENTS.md §2 ④), mpage must have stopped
-# publishing this package. This file publishes nothing on its own; to see what
-# a publish would upload without uploading, run it by hand with dry_run.
+# `create-xcli` depends on the framework at the range its package.json names,
+# so the framework's tag goes first, and is on npm, before the other is pushed.
+# This file publishes nothing on its own; to see what a publish would upload
+# without uploading, run it by hand (dry_run is on unless it is switched off).
 name: Publish
 
 on:
   push:
     tags:
       - 'v*'
+      - 'create-xcli-v*'
   workflow_dispatch:
     inputs:
+      package:
+        description: Which package to build, verify and publish
+        type: choice
+        options: [core, create-xcli]
+        default: core
       dry_run:
         description: Dry run — build, verify and npm publish --dry-run; nothing is uploaded
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: read
 
 jobs:
-  publish:
+  core:
+    name: @dyyz1993/xcli-core
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.package == 'core')
     runs-on: ubuntu-latest
     permissions:
       id-token: write
@@ -70,4 +84,49 @@ jobs:
       # token from npm with the OIDC token of this job. The registry is the one
       # written above; the package's own publishConfig says the same.
       - name: Publish
+        run: npm publish --access public ${{ inputs.dry_run && '--dry-run' || '' }}
+
+  create-xcli:
+    name: create-xcli
+    if: startsWith(github.ref, 'refs/tags/create-xcli-v') || (github.event_name == 'workflow_dispatch' && inputs.package == 'create-xcli')
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+          registry-url: https://registry.npmjs.org/
+
+      - run: pnpm install --frozen-lockfile
+
+      # Both packages: the scaffold package's tests run against the framework
+      # built next to it.
+      - run: pnpm run build
+
+      - run: pnpm run typecheck
+
+      - run: pnpm run lint
+
+      - run: pnpm run test
+
+      - name: Tag must match package.json version
+        if: github.event_name == 'push'
+        run: |
+          expected="create-xcli-v$(node -p "require('./packages/create-xcli/package.json').version")"
+          if [ "$expected" != "$GITHUB_REF_NAME" ]; then
+            echo "tag is $GITHUB_REF_NAME but packages/create-xcli/package.json says $expected" >&2
+            exit 1
+          fi
+
+      # The manifest is published as written: its dependency on the framework
+      # is the range a consumer would type, never `workspace:`.
+      - name: Publish
+        working-directory: packages/create-xcli
         run: npm publish --access public ${{ inputs.dry_run && '--dry-run' || '' }}

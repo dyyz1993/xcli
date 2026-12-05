@@ -56,6 +56,7 @@ try {
     env: {
       ...process.env,
       HOME: home,
+      EXPECTED_VERSION: pkg.version,
       PLUGINS_DIR: join(home, 'acme plugins #1'),
       SRC: join(kit, 'plugins'),
     },

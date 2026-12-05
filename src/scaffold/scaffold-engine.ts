@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { CORE_VERSION } from '../version.js';
 
 export interface TemplateFile {
   path: string;
@@ -132,6 +133,11 @@ export class ScaffoldEngine {
       'project-name': this.toKebabCase(projectName),
       year: new Date().getFullYear().toString(),
       date: new Date().toISOString().split('T')[0],
+      // A project scaffolded by this version of the framework depends on it:
+      // `^major.minor.0`. Templates write it in their package.json instead of
+      // a range of their own, which is how three of them came to depend on a
+      // version from months before.
+      coreRange: `^${CORE_VERSION.split('.').slice(0, 2).join('.')}.0`,
     };
 
     for (const v of template.variables) {
@@ -142,7 +148,10 @@ export class ScaffoldEngine {
   }
 
   private interpolate(tpl: string, variables: Record<string, string>): string {
-    return tpl.replace(/\{\{(\w+)\}\}/g, (match, key: string) => {
+    // A hyphen is allowed in a name: `project-name` is one of the variables
+    // every template gets, and it was never replaced while `\w` alone stood
+    // for a name.
+    return tpl.replace(/\{\{([\w-]+)\}\}/g, (match, key: string) => {
       return variables[key] ?? match;
     });
   }

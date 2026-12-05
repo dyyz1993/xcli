@@ -1,6 +1,6 @@
 {
   "name": "@dyyz1993/xcli-core",
-  "version": "0.20.0",
+  "version": "0.21.0",
   "description": "Core framework for building plugin-based CLI applications with scaffolding, daemon, and session management",
   "type": "module",
   "main": "dist/index.js",
@@ -21,12 +21,13 @@
     "registry": "https://registry.npmjs.org/"
   },
   "scripts": {
-    "build": "tsup",
+    "build": "tsup && pnpm -C packages/create-xcli run build",
     "dev": "tsup --watch",
-    "lint": "eslint src/ \"scripts/**/*.mjs\" && prettier --check \"src/**/*.ts\" \"__tests__/**/*.ts\" \"scripts/**/*.mjs\"",
-    "typecheck": "tsc --noEmit",
+    "lint": "eslint src/ packages/create-xcli/ \"scripts/**/*.mjs\" && prettier --check \"src/**/*.ts\" \"__tests__/**/*.ts\" \"packages/create-xcli/**/*.ts\" \"scripts/**/*.mjs\"",
+    "typecheck": "tsc --noEmit && tsc -p packages/create-xcli --noEmit",
     "test": "vitest run",
     "test:artifact": "node scripts/artifact-smoke.mjs",
+    "test:scaffold": "node scripts/artifact-smoke/scaffold.mjs",
     "test:watch": "vitest"
   },
   "keywords": [

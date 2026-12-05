@@ -55,6 +55,22 @@ importers:
         specifier: ^4.1.0
         version: 4.1.12(@types/node@20.19.43)(@vitest/coverage-v8@4.1.12)(vite@8.4.1(@types/node@20.19.43)(esbuild@0.27.7)(jiti@2.7.0))
 
+  packages/create-xcli:
+    dependencies:
+      '@dyyz1993/xcli-core':
+        specifier: ^0.21.0
+        version: link:../..
+    devDependencies:
+      '@types/node':
+        specifier: ^20.0.0
+        version: 20.19.43
+      tsup:
+        specifier: ^8.0.0
+        version: 8.5.1(jiti@2.7.0)(postcss@8.5.34)(typescript@5.9.3)
+      typescript:
+        specifier: ^5.0.0
+        version: 5.9.3
+
 packages:
 
   '@babel/helper-string-parser@7.29.17':

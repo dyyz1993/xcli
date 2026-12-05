@@ -24,6 +24,14 @@ const check = (label, holds, detail = '') => {
 };
 
 try {
+  // The version the build carries against the one package.json states: the
+  // bundle cannot read the file, so the number is written into the source.
+  check(
+    'the build carries the version package.json states',
+    framework.CORE_VERSION === process.env.EXPECTED_VERSION,
+    `build says ${framework.CORE_VERSION}, package.json says ${process.env.EXPECTED_VERSION}`
+  );
+
   const installer = new PluginInstaller({ pluginsDir, productName: 'acme' });
   for (const name of ['ts-plugin', 'esm-plugin', 'cjs-plugin']) {
     await installer.install({ type: 'local', dir: join(src, name) });

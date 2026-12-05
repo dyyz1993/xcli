@@ -25,6 +25,20 @@ npm install @dyyz1993/xcli-core
 
 Requires Node.js 20 or newer.
 
+## Start from a template
+
+[`create-xcli`](./packages/create-xcli/README.md) scaffolds a project on this
+framework (it needs `create-xcli` 0.4.0 or newer):
+
+```bash
+npm create xcli@latest my-cli
+npm create xcli@latest my-api -- --template api
+```
+
+The templates are `base` (an empty CLI), `minimal-plugin`, `browser`, `database`
+and `api`. A generated project depends on the version of this framework that
+generated it.
+
 ## Minimal example
 
 The CLI entry point creates a `Core`, loads plugins from the directories it
@@ -274,7 +288,14 @@ and `generateTips` turns a failure into troubleshooting hints.
 
 `ScaffoldEngine` renders a `ScaffoldTemplate`: files with `{{variable}}`
 placeholders, a variable list with defaults and validation, and an optional
-`postGenerate` hook. `MINIMAL_PLUGIN_TEMPLATE` is bundled.
+`postGenerate` hook. Five templates are bundled — `base`, `minimal-plugin`,
+`browser`, `database` and `api` — and `create-xcli` offers them as
+`npm create xcli`.
+
+Every template gets these variables filled in: `projectName`, `ProjectName`,
+`project-name`, `year`, `date`, and `coreRange`, the range of this package that
+a generated project depends on. `coreRange` is made from `CORE_VERSION`, the
+version of the package that is running.
 
 ```typescript
 import path from 'node:path';
@@ -283,6 +304,8 @@ import { MINIMAL_PLUGIN_TEMPLATE, ScaffoldEngine } from '@dyyz1993/xcli-core';
 const engine = new ScaffoldEngine();
 engine.registerTemplate(MINIMAL_PLUGIN_TEMPLATE);
 
+// `targetDir` is the project directory itself; without it the project is
+// made in the working directory.
 const generated = await engine.generate('minimal-plugin', 'hello', {
   targetDir: path.join('plugins', 'hello'),
 });
@@ -307,7 +330,9 @@ name is built from the source's `envPrefix`, for example `ACME_DAEMON_PORT` for
 
 ## Development
 
-The repository uses pnpm. All four checks must pass before a pull request.
+The repository uses pnpm and holds two packages: this one at the root and
+[`create-xcli`](./packages/create-xcli/README.md) under `packages/`. All four
+checks must pass before a pull request, and they cover both packages.
 
 ```bash
 pnpm install
@@ -317,7 +342,10 @@ pnpm run lint
 pnpm run test
 ```
 
-`pnpm run lint` runs ESLint and `prettier --check` over `src/` and `__tests__/`.
+`pnpm run lint` runs ESLint and `prettier --check` over `src/`, `__tests__/`,
+`packages/create-xcli/` and `scripts/`. CI also scaffolds every template with
+the built `create-xcli`, then installs, builds and runs what it made
+(`pnpm run test:scaffold` does the same locally; it needs the network).
 
 Questions and bug reports: [GitHub Issues](https://github.com/dyyz1993/xcli/issues).
 

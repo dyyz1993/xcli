@@ -40,7 +40,7 @@ export const BROWSER_APP_TEMPLATE: ScaffoldTemplate = {
     "start": "node dist/cli.js"
   },
   "dependencies": {
-    "@dyyz1993/xcli-core": "^0.14.0",
+    "@dyyz1993/xcli-core": "{{coreRange}}",
     "zod": "^3.25.0",
     "playwright": "^1.59.0",
     "playwright-core": "^1.58.0"
@@ -201,7 +201,7 @@ export function loadBrowserCommands(app: Core): void {
   // params: inferred from z.object({ url: z.string() }) → { url: string }
   // result: inferred from z.object({ title: z.string() }) → { title: string }
   // ctx:    CommandContext + { page, browser, context } via declaration merging
-  //         ctx.page is type-safe, no ` as ` needed!
+  //         ctx.page is type-safe, no cast needed!
   site.command('open', {
     description: 'Navigate to a URL and return the page title',
     scope: 'page',
