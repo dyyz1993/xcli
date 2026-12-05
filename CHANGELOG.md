@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.19.1] - 2026-09-08
+
+> 这一版当时从本机直接发到了 npm，对应的提交没有推送到 git。独立仓库建好后补录在此，源码同步进本仓库。
+
+### Fixed
+
+- `SiteInstance.command()` 的 handler 返回类型放宽为框架自己的 ok()/fail() 契约：
+  `CommandResult<z.infer<R>> | CommandResult<unknown> | z.infer<R> | Record<string, unknown>`。
+  之前严格限定为 `Promise<z.infer<R>>`，所有声明了 `result` schema 的插件都过不了类型检查（mpage #55）
+- `CommandContext` 声明宿主注入的成员：`cdpEndpoint`、`sessionId`、`waitForHuman`、`detectAntiBot`
+
+### Added
+
+- 命令配置新增 `loginRequired?: 'none' | 'optional' | 'required'` 类型声明
+
 ## [0.19.0] - 2026-06-24
 
 ### Added
