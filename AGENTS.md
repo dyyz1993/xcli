@@ -55,7 +55,8 @@ WebSocket、输出格式化、脚手架、RC 配置。任何需要插件的 CLI 
   `local`、`index`（静态索引，地址不内置默认值）；自定义来源 `sources.register(kind, acquirer)`。
 - 一个仓库 / npm 包里有多个插件：`inspect()` 列出候选，`subdir` 指定其一，`installAll()` 全装
   （遇到第一个装不了的就停）。
-- 静态索引按它自己声明的格式校验（顶层 `version: 1`）：任一条不过，整份拒绝。
+- 静态索引只有一种格式，每一份都按它整份校验（对象带 `version: 1` 和 `updated`；裸数组就是没有这
+  两项的同一种格式）：任一条不过，整份拒绝。索引不能自己决定自己被读得多严。
 - 访问面报告与安装闸门：`analyzePlugin` / `formatAccessReport` / `gateOnPluginAccess`。
 - 装好的插件能 import 到框架和运行时依赖（`zod` 等）：安装器在 `<pluginsDir>/node_modules/` 放链接，
   加载器把**正在运行的那份**框架交给插件，并且只修链接、不新建。
@@ -103,7 +104,7 @@ pnpm install            # 本仓库用 pnpm（lockfile 已入库；npm install �
 pnpm run build          # tsup → dist/
 pnpm run typecheck
 pnpm run lint           # eslint + prettier（.eslintrc.cjs / .prettierrc 在仓库根）
-pnpm run test           # vitest，83 个文件 / 约 1970 条
+pnpm run test           # vitest，83 个文件 / 约 1930 条
 pnpm run test:artifact  # 要先 build；用 dist/ 起一个产品，加载三种插件
 ```
 
