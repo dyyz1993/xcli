@@ -38,10 +38,19 @@ export interface PluginPackage {
   name?: string;
   version?: string;
   description?: string;
+  /** what the metadata field holds, when one was asked for and the package.json has it */
+  metadata?: unknown;
 }
 
-/** The `name`, `version` and `description` of the package.json in `dir`; undefined without a readable one. */
-export function readPluginPackage(dir: string): PluginPackage | undefined {
+/**
+ * The `name`, `version` and `description` of the package.json in `dir`;
+ * undefined without a readable one. With `metadataField`, also what that
+ * field holds — a product's own key for what it wants to know about a plugin.
+ */
+export function readPluginPackage(
+  dir: string,
+  options: { metadataField?: string } = {}
+): PluginPackage | undefined {
   const file = join(dir, 'package.json');
   if (!existsSync(file)) return undefined;
   try {
@@ -50,7 +59,13 @@ export function readPluginPackage(dir: string): PluginPackage | undefined {
     const pkg = parsed as Record<string, unknown>;
     const pick = (key: string): string | undefined =>
       typeof pkg[key] === 'string' && pkg[key] ? (pkg[key] as string) : undefined;
-    return { name: pick('name'), version: pick('version'), description: pick('description') };
+    const metadataField = options.metadataField;
+    return {
+      name: pick('name'),
+      version: pick('version'),
+      description: pick('description'),
+      ...(metadataField && pkg[metadataField] ? { metadata: pkg[metadataField] } : {}),
+    };
   } catch {
     return undefined;
   }

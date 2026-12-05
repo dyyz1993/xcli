@@ -17,6 +17,7 @@ import { dirname, join } from 'node:path';
 import { PluginAccessConfirmationRequiredError } from '../../../src/plugin/access-gate.js';
 import {
   PluginAlreadyInstalledError,
+  PluginIntegrityError,
   PluginInvalidError,
   PluginNotInstalledError,
 } from '../../../src/plugin/installer/errors.js';
@@ -101,6 +102,22 @@ function installer(
 ): PluginInstaller {
   return new PluginInstaller({ pluginsDir, io: quietIo().io, ...options });
 }
+
+/** One entry of a static index as these tests write it: the repository's root, at a tag. */
+const LISTED = {
+  name: 'tools',
+  version: '1.2.3',
+  repo: 'https://github.com/acme/tools',
+  path: '.',
+  ref: 'v1.2.3',
+};
+const listed = (extra: Record<string, unknown> = {}): Record<string, unknown> => ({
+  ...LISTED,
+  ...extra,
+});
+const UPDATED = '2026-12-05T08:00:00Z';
+/** The package.json the fake git writes for `listed`: the version the listing names. */
+const TOOLS = { name: 'tools', version: LISTED.version };
 
 /** Plugins, the manifest and what a failed or running install left; `node_modules` is asserted on its own below. */
 function entries(): string[] {
@@ -345,6 +362,110 @@ describe('install — a kind a product registered', () => {
   });
 });
 
+describe('the reviewed option', () => {
+  interface Listing {
+    type: 'marketplace';
+    value: string;
+  }
+
+  // A product's own marketplace is a kind it registered, and whether an entry
+  // was reviewed is what the product knows. No index is involved.
+  function marketplace(...files: Record<string, string>[]): SourceAcquirer<Listing> {
+    return async (source, context) => {
+      if (files.length === 1) {
+        writePlugin(context.stagingDir, files[0], { name: 'tools' });
+        return;
+      }
+      files.forEach((plugin, at) =>
+        writePlugin(join(context.stagingDir, `plugin-${at}`), plugin, { name: `tools-${at}` })
+      );
+    };
+  }
+
+  it('what the caller says was reviewed is disclosed, not asked', async () => {
+    const streams = quietIo();
+
+    const plugin = await installer({
+      sources: { marketplace: marketplace({ 'index.js': WRITER }) },
+      io: streams.io,
+    }).install({ type: 'marketplace', value: 'tools' }, { reviewed: true });
+
+    expect(plugin.name).toBe('tools');
+    expect(streams.said()).toContain('"tools" is reviewed');
+  });
+
+  it('the same plugin without the word needs an answer', async () => {
+    await expect(
+      installer({ sources: { marketplace: marketplace({ 'index.js': WRITER }) } }).install({
+        type: 'marketplace',
+        value: 'tools',
+      })
+    ).rejects.toBeInstanceOf(PluginAccessConfirmationRequiredError);
+  });
+
+  it('the word never waives high risk', async () => {
+    await expect(
+      installer({ sources: { marketplace: marketplace({ 'index.js': HOSTILE }) } }).install(
+        { type: 'marketplace', value: 'tools' },
+        { reviewed: true }
+      )
+    ).rejects.toBeInstanceOf(PluginAccessConfirmationRequiredError);
+    expect(entries()).toEqual([]);
+  });
+
+  it('an explicit false outranks a listing that says reviewed', async () => {
+    const git = fakeGit({
+      commit: '9'.repeat(40),
+      files: { 'index.js': WRITER },
+      pkg: TOOLS,
+    });
+
+    await expect(
+      installer({ sources: { git: git.acquirer } }).install(
+        {
+          type: 'index',
+          index: [listed({ reviewed: true })],
+          name: 'tools',
+        },
+        { reviewed: false }
+      )
+    ).rejects.toBeInstanceOf(PluginAccessConfirmationRequiredError);
+  });
+
+  it('counts for every plugin the source holds', async () => {
+    const pair = {
+      sources: { marketplace: marketplace({ 'index.js': WRITER }, { 'index.js': WRITER }) },
+    };
+    const source = { type: 'marketplace' as const, value: 'all' };
+
+    // Without the word the first plugin is refused, so nothing of the two lands.
+    await expect(installer(pair).installAll(source)).rejects.toBeInstanceOf(
+      PluginAccessConfirmationRequiredError
+    );
+    expect(entries()).toEqual([]);
+
+    const plugins = await installer(pair).installAll(source, { reviewed: true });
+    expect(plugins.map((p) => p.name)).toEqual(['tools-0', 'tools-1']);
+  });
+
+  it('an update does not carry the word over by itself; the caller may say it again', async () => {
+    const source = { type: 'marketplace' as const, value: 'tools' };
+    const target = installer({ sources: { marketplace: marketplace({ 'index.js': WRITER }) } });
+
+    await target.install(source, { reviewed: true });
+    await expect(target.update('tools')).rejects.toBeInstanceOf(
+      PluginAccessConfirmationRequiredError
+    );
+    await target.update('tools', { reviewed: true });
+
+    await target.uninstall('tools');
+    await target.install(source, { yes: true });
+    await expect(target.update('tools', { reviewed: true })).resolves.toMatchObject({
+      changed: false,
+    });
+  });
+});
+
 describe('install — what plugins can import', () => {
   const linkTo = (name: string): string | null => {
     const link = join(pluginsDir, 'node_modules', ...name.split('/'));
@@ -392,6 +513,180 @@ describe('install — what plugins can import', () => {
       'a plugin there that imports zod by name may not load'
     );
     expect(readFileSync(join(pluginsDir, 'node_modules'), 'utf8')).toBe('not a directory');
+  });
+});
+
+describe('what a listing says is checked once the files are there', () => {
+  const HEAD = 'a'.repeat(40);
+  const OTHER = 'b'.repeat(40);
+  const ENTRY = {
+    name: 'tools',
+    version: '1.2.3',
+    repo: 'https://git.example.com/acme/plugins',
+    path: 'packages/tools',
+    ref: 'v1.2.3',
+  };
+  const listing = (
+    extra: Record<string, unknown> = {}
+  ): {
+    version: number;
+    updated: string;
+    plugins: Record<string, unknown>[];
+  } => ({ version: 1, updated: UPDATED, plugins: [{ ...ENTRY, ...extra }] });
+  const atHead = (pkg: { name: string; version?: string } | undefined = ENTRY) =>
+    fakeGit({ commit: HEAD, files: { 'index.js': QUIET }, pkg });
+  const fromListing = (
+    target: PluginInstaller,
+    index: { plugins: Record<string, unknown>[] },
+    options: Parameters<PluginInstaller['install']>[1] = {}
+  ): Promise<unknown> => target.install({ type: 'index', index, name: 'tools' }, options);
+
+  it('the version has to be the one the listing names, or nothing lands', async () => {
+    const error = await fromListing(
+      installer({ sources: { git: atHead().acquirer } }),
+      listing({ version: '9.9.9' })
+    ).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(PluginIntegrityError);
+    expect((error as Error).message).toBe('"tools" is version 1.2.3; the listing says 9.9.9');
+    expect(entries()).toEqual([]);
+  });
+
+  it('and so does the commit', async () => {
+    const refused = await fromListing(
+      installer({ sources: { git: atHead().acquirer } }),
+      listing({ commit: OTHER })
+    ).catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(PluginIntegrityError);
+    expect((refused as Error).message).toBe(
+      `"tools" is at commit ${HEAD}; the listing says ${OTHER}`
+    );
+    expect(entries()).toEqual([]);
+
+    const installed = await fromListing(
+      installer({ sources: { git: atHead().acquirer } }),
+      listing({ commit: HEAD })
+    );
+    expect((installed as { resolved: Record<string, string> }).resolved.commit).toBe(HEAD);
+  });
+
+  it('the path is the directory that holds the package.json', async () => {
+    const bare = fakeGit({ commit: HEAD, files: { 'index.js': QUIET } });
+
+    const error = await fromListing(
+      installer({ sources: { git: bare.acquirer } }),
+      listing()
+    ).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(PluginInvalidError);
+    expect((error as Error).message).toBe(
+      '"tools" has no package.json: the listing\'s path is the directory that holds one'
+    );
+    expect(entries()).toEqual([]);
+  });
+
+  it('a deprecated entry is disclosed on paper and installed', async () => {
+    const streams = quietIo();
+
+    const installed = (await fromListing(
+      installer({ sources: { git: atHead().acquirer }, io: streams.io }),
+      listing({ deprecated: { message: 'Renamed' } })
+    )) as { warnings: string[] };
+
+    expect(installed.warnings).toContain('"tools" is deprecated by its listing: Renamed.');
+    expect(streams.said()).toContain('"tools" is deprecated by its listing: Renamed');
+    expect(entries()).toEqual(['.installed-plugins.json', 'tools']);
+  });
+
+  it('the manifest records where the listing came from', async () => {
+    const index = join(tempDir, 'plugins.json');
+    writeFileSync(index, JSON.stringify(listing()));
+
+    const installed = (await installer({ sources: { git: atHead().acquirer } }).install(
+      `index:${index}#tools`
+    )) as { resolved: Record<string, unknown> };
+
+    expect(installed.resolved).toEqual({ commit: HEAD, ref: 'v1.2.3', version: '1.2.3', index });
+    const { plugins } = JSON.parse(
+      readFileSync(join(pluginsDir, '.installed-plugins.json'), 'utf8')
+    ) as { plugins: { resolved: { index: string } }[] };
+    expect(plugins.map((p) => p.resolved.index)).toEqual([index]);
+  });
+});
+
+describe('the name option', () => {
+  const git = () =>
+    fakeGit({
+      commit: 'a'.repeat(40),
+      files: { 'index.js': QUIET },
+      pkg: { name: '@acme/tools', version: '1.0.0' },
+    });
+
+  it('names the plugin, whatever its package is called', async () => {
+    const plugin = await installer({ sources: { git: git().acquirer } }).install(
+      'github:acme/tools',
+      {
+        name: 'renamed',
+      }
+    );
+
+    expect(plugin.name).toBe('renamed');
+    expect(plugin.packageName).toBe('@acme/tools');
+    expect(plugin.path).toBe(join(pluginsDir, 'renamed'));
+    expect((await installer().get('renamed'))?.name).toBe('renamed');
+  });
+
+  it('is what is checked against the installed plugins before anything is fetched', async () => {
+    const source = git();
+    const target = installer({ sources: { git: source.acquirer } });
+    await target.install('github:acme/tools', { name: 'renamed' });
+    const fetches = source.calls.length;
+
+    const error = await target
+      .install('github:acme/tools', { name: 'renamed' })
+      .catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(PluginAlreadyInstalledError);
+    expect(source.calls).toHaveLength(fetches);
+  });
+});
+
+describe('requireMetadata', () => {
+  const git = (withMetadata: boolean) =>
+    fakeGit({
+      commit: 'a'.repeat(40),
+      files: { 'index.js': QUIET },
+      pkg: { name: 'tools', acme: withMetadata ? { site: 'https://example.com' } : undefined },
+    });
+
+  it('a plugin without the metadata is refused, not warned about', async () => {
+    const error = await installer({
+      sources: { git: git(false).acquirer },
+      metadataField: 'acme',
+      requireMetadata: true,
+    })
+      .install('github:acme/tools')
+      .catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(PluginInvalidError);
+    expect((error as Error).message).toBe(
+      '"tools" has no "acme" metadata in its package.json, and this installer requires it'
+    );
+    expect(entries()).toEqual([]);
+  });
+
+  it('one with it installs; without the option the old warning stands', async () => {
+    const strict = installer({
+      sources: { git: git(true).acquirer },
+      metadataField: 'acme',
+      requireMetadata: true,
+    });
+    expect((await strict.install('github:acme/tools')).name).toBe('tools');
+    await strict.uninstall('tools');
+
+    const lenient = installer({ sources: { git: git(false).acquirer }, metadataField: 'acme' });
+    const plugin = await lenient.install('github:acme/tools');
+    expect(plugin.warnings).toEqual(['No acme metadata in package.json']);
   });
 });
 
@@ -759,12 +1054,12 @@ describe('update', () => {
     const git = fakeGit({
       commit: '1'.repeat(40),
       files: { 'index.js': WRITER },
-      pkg: { name: 'tools' },
+      pkg: TOOLS,
     });
     const target = installer({ sources: { git: git.acquirer } });
     await target.install({
       type: 'index',
-      index: [{ name: 'tools', repo: 'https://github.com/acme/tools', reviewed: true }],
+      index: [listed({ reviewed: true })],
       name: 'tools',
     });
 
@@ -835,8 +1130,7 @@ describe('uninstall, list, get, isInstalled', () => {
 });
 
 describe('install from a static index', () => {
-  const git = () =>
-    fakeGit({ commit: '9'.repeat(40), files: { 'index.js': WRITER }, pkg: { name: 'tools' } });
+  const git = () => fakeGit({ commit: '9'.repeat(40), files: { 'index.js': WRITER }, pkg: TOOLS });
 
   it('follows the entry to its source and records that source', async () => {
     const kind = git();
@@ -844,14 +1138,7 @@ describe('install from a static index', () => {
     const plugin = await installer({ sources: { git: kind.acquirer } }).install(
       {
         type: 'index',
-        index: [
-          {
-            name: 'tools',
-            repo: 'https://github.com/acme/tools',
-            ref: 'v2',
-            permissions: ['filesystem-write'],
-          },
-        ],
+        index: [listed({ ref: 'v2', permissions: ['filesystem-write'] })],
         name: 'tools',
       },
       { yes: true }
@@ -867,12 +1154,35 @@ describe('install from a static index', () => {
     expect(kind.calls[0].ref).toBe('v2');
   });
 
+  it("the listing's name is the plugin's name, whatever its package is called", async () => {
+    // the name is the listing's own: a command's namespace, never read off the package
+    const kind = fakeGit({
+      commit: '9'.repeat(40),
+      files: { 'index.js': QUIET },
+      pkg: { name: '@acme/site-plugin-hub', version: LISTED.version },
+    });
+    const target = installer({ sources: { git: kind.acquirer } });
+
+    const plugin = await target.install({
+      type: 'index',
+      index: [listed({ name: 'hub' })],
+      name: 'hub',
+    });
+
+    expect(plugin.name).toBe('hub');
+    expect(plugin.packageName).toBe('@acme/site-plugin-hub');
+    expect(plugin.path).toBe(join(pluginsDir, 'hub'));
+    expect(existsSync(join(pluginsDir, 'hub', 'index.js'))).toBe(true);
+    expect((await target.get('hub'))?.packageName).toBe('@acme/site-plugin-hub');
+    expect(entries()).toEqual(['.installed-plugins.json', 'hub']);
+  });
+
   it('a reviewed entry that is merely medium risk is disclosed, not asked', async () => {
     const streams = quietIo();
 
     const plugin = await installer({ sources: { git: git().acquirer }, io: streams.io }).install({
       type: 'index',
-      index: [{ name: 'tools', repo: 'https://github.com/acme/tools', reviewed: true }],
+      index: [listed({ reviewed: true })],
       name: 'tools',
     });
 
@@ -884,7 +1194,7 @@ describe('install from a static index', () => {
     await expect(
       installer({ sources: { git: git().acquirer } }).install({
         type: 'index',
-        index: [{ name: 'tools', repo: 'https://github.com/acme/tools' }],
+        index: [listed()],
         name: 'tools',
       })
     ).rejects.toBeInstanceOf(PluginAccessConfirmationRequiredError);
@@ -894,13 +1204,13 @@ describe('install from a static index', () => {
     const hostile = fakeGit({
       commit: '9'.repeat(40),
       files: { 'index.js': HOSTILE },
-      pkg: { name: 'tools' },
+      pkg: TOOLS,
     });
 
     await expect(
       installer({ sources: { git: hostile.acquirer } }).install({
         type: 'index',
-        index: [{ name: 'tools', repo: 'https://github.com/acme/tools', reviewed: true }],
+        index: [listed({ reviewed: true })],
         name: 'tools',
       })
     ).rejects.toBeInstanceOf(PluginAccessConfirmationRequiredError);
@@ -910,7 +1220,7 @@ describe('install from a static index', () => {
     const error = await installer({ sources: { git: git().acquirer } })
       .install({
         type: 'index',
-        index: [{ name: 'tools', repo: 'https://github.com/acme/tools', permissions: ['network'] }],
+        index: [listed({ permissions: ['network'] })],
         name: 'tools',
       })
       .catch((e: unknown) => e);
@@ -925,8 +1235,14 @@ describe('install from a static index', () => {
       .install({
         type: 'index',
         index: [
-          { name: 'tools', repo: 'https://github.com/acme/tools' },
-          { name: 'docs', repo: 'https://github.com/acme/docs' },
+          listed(),
+          {
+            name: 'docs',
+            version: '1.0.0',
+            repo: 'https://github.com/acme/docs',
+            path: '.',
+            ref: 'v1',
+          },
         ],
         name: 'nope',
       })
@@ -939,10 +1255,7 @@ describe('install from a static index', () => {
 
   it('the shorthand index:<file>#<name> reads a file', async () => {
     const file = join(tempDir, 'index.json');
-    writeFileSync(
-      file,
-      JSON.stringify({ plugins: [{ name: 'tools', repo: 'https://github.com/acme/tools' }] })
-    );
+    writeFileSync(file, JSON.stringify({ version: 1, updated: UPDATED, plugins: [listed()] }));
 
     const plugin = await installer({ sources: { git: git().acquirer }, yes: true }).install(
       `index:${file}#tools`
@@ -952,9 +1265,49 @@ describe('install from a static index', () => {
   });
 
   it('loadIndex reads an index without installing anything', async () => {
-    const found = await installer().loadIndex([{ name: '@acme/tools', npm: '@acme/tools@^1' }]);
+    const found = await installer().loadIndex([listed()]);
+    expect(found).toEqual([
+      {
+        name: 'tools',
+        version: '1.2.3',
+        source: { type: 'git', url: LISTED.repo, ref: 'v1.2.3' },
+      },
+    ]);
+    expect(entries()).toEqual([]);
+  });
 
-    expect(found).toEqual([{ name: 'tools', source: { type: 'npm', spec: '@acme/tools@^1' } }]);
+  it('readIndex gives the whole index — the time it last changed included', async () => {
+    const document = await installer().readIndex({
+      version: 1,
+      updated: UPDATED,
+      plugins: [listed()],
+    });
+    expect(document).toEqual({
+      version: 1,
+      updated: UPDATED,
+      plugins: [
+        {
+          name: 'tools',
+          version: '1.2.3',
+          source: { type: 'git', url: LISTED.repo, ref: 'v1.2.3' },
+        },
+      ],
+    });
+    expect(entries()).toEqual([]);
+  });
+
+  it('an index that breaks the format refuses the install before anything is fetched', async () => {
+    const kind = git();
+    const bare = { plugins: [listed()] };
+
+    const error = await installer({ sources: { git: kind.acquirer } })
+      .install({ type: 'index', index: bare, name: 'tools' })
+      .catch((e: unknown) => e);
+
+    expect(error).toMatchObject({ name: 'PluginSourceError' });
+    expect((error as Error).message).toMatch(/does not say which format it is/);
+    expect(kind.calls).toEqual([]);
+    expect(entries()).toEqual([]);
   });
 });
 

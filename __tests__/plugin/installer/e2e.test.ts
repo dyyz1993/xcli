@@ -10,6 +10,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } 
 import http from 'node:http';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -71,6 +72,9 @@ describe('the installer end to end', () => {
   let daemonLog = '';
   let repo = '';
   let remote = '';
+  /** The same repository, written the way an index may write one; see `beforeAll`. */
+  let sshRemote = '';
+  let previousSshCommand: string | undefined;
   let installer: PluginInstaller | undefined;
   let streams: ReturnType<typeof quiet>;
   const port = 20000 + Math.floor(Math.random() * 20000);
@@ -130,6 +134,29 @@ describe('the installer end to end', () => {
     }
     remote = `git://127.0.0.1:${port}/plugins.git`;
 
+    // An index writes a repository only as https://, ssh:// or git@host:path —
+    // `git://` is not one of its ways. So the index tests name the repository
+    // the ssh:// way, and this stands in for ssh: it runs what git asks for
+    // against the repository the daemon serves, whatever host is named.
+    const standIn = join(work, 'stand-in-ssh');
+    writeFileSync(
+      standIn,
+      [
+        '#!/bin/sh',
+        '# git asks for "<program> \'<path>\'" as its last argument.',
+        'for last do :; done',
+        'program="${last%% *}"',
+        'path="${last#* }"',
+        'path="$(printf \'%s\' "$path" | tr -d "\'")"',
+        `exec git "\${program#git-}" "${work}\${path}"`,
+        '',
+      ].join('\n')
+    );
+    chmodSync(standIn, 0o755);
+    previousSshCommand = process.env.GIT_SSH_COMMAND;
+    process.env.GIT_SSH_COMMAND = `"${standIn}"`;
+    sshRemote = 'ssh://git@127.0.0.1/plugins.git';
+
     // ---- tarballs over http ----
     tarball(join(work, 'greet-1.0.0.tgz'), {
       'index.js': 'module.exports = () => {};\n',
@@ -164,6 +191,8 @@ describe('the installer end to end', () => {
     // by PID, never by program name
     if (daemon?.pid) daemon.kill('SIGTERM');
     if (server) await new Promise((resolve) => server.close(() => resolve(null)));
+    if (previousSshCommand === undefined) delete process.env.GIT_SSH_COMMAND;
+    else process.env.GIT_SSH_COMMAND = previousSshCommand;
     if (work) rmSync(work, { recursive: true, force: true });
   });
 
@@ -351,18 +380,20 @@ describe('the installer end to end', () => {
     writeFileSync(
       index,
       JSON.stringify({
+        version: 1,
+        updated: '2026-12-05T08:00:00Z',
         plugins: [
           {
             name: 'notes',
             version: '2.0.0',
             description: 'Writes a directory',
-            repo: remote,
+            repo: sshRemote,
             path: 'packages/notes',
             ref: 'main',
             permissions: ['filesystem-write'],
             reviewed: true,
           },
-          { name: 'greet', repo: remote, path: 'packages/greet' },
+          { name: 'greet', version: '1.0.0', repo: sshRemote, path: 'packages/greet', ref: 'main' },
         ],
       })
     );
@@ -371,10 +402,14 @@ describe('the installer end to end', () => {
     expect(api.formatPluginIndex(listed)).toContain('notes@2.0.0');
     expect(api.searchPluginIndex(listed, 'writes').map((e) => e.name)).toEqual(['notes']);
 
+    const document = await target().readIndex(index);
+    expect(document.updated).toBe('2026-12-05T08:00:00Z');
+    expect(document.plugins.map((e) => e.name)).toEqual(['notes', 'greet']);
+
     const viaIndex = await target().install({ type: 'index', index, name: 'notes' });
     expect(viaIndex.source).toEqual({
       type: 'git',
-      url: remote,
+      url: sshRemote,
       ref: 'main',
       subdir: 'packages/notes',
       name: 'notes',
@@ -384,6 +419,94 @@ describe('the installer end to end', () => {
     const missing = await failure(target().install(`index:${index}#nope`));
     expect(missing).toBeInstanceOf(api.PluginNotFoundError);
     expect(missing.message).toContain('It lists: notes, greet.');
+  }, 60_000);
+
+  it('an index is taken at its word: version and commit are checked', async () => {
+    const head = git(['rev-parse', 'HEAD'], repo);
+    const index = join(work, 'v1.json');
+    const writeIndex = (commit: string, version: string): void => {
+      writeFileSync(
+        index,
+        JSON.stringify({
+          version: 1,
+          updated: '2026-12-05T08:00:00Z',
+          plugins: [
+            {
+              name: 'notes',
+              version,
+              repo: sshRemote,
+              path: 'packages/notes',
+              ref: 'main',
+              commit,
+              permissions: ['filesystem-write'],
+              reviewed: true,
+            },
+          ],
+        })
+      );
+    };
+
+    // The listing names another commit than the repository is at: nothing lands.
+    writeIndex('0'.repeat(40), '2.0.0');
+    const wrongCommit = await failure(target().install(`index:${index}#notes`));
+    expect(wrongCommit).toBeInstanceOf(api.PluginIntegrityError);
+    expect(wrongCommit.message).toBe(
+      `"notes" is at commit ${head}; the listing says ${'0'.repeat(40)}`
+    );
+    expect(plugins()).toEqual([]);
+
+    // Nor for a version the plugin does not have.
+    writeIndex(head, '9.9.9');
+    const wrongVersion = await failure(target().install(`index:${index}#notes`));
+    expect(wrongVersion).toBeInstanceOf(api.PluginIntegrityError);
+    expect(wrongVersion.message).toBe('"notes" is version 2.0.0; the listing says 9.9.9');
+    expect(plugins()).toEqual([]);
+
+    writeIndex(head, '2.0.0');
+    const installed = await target().install(`index:${index}#notes`);
+    expect(installed.name).toBe('notes');
+    expect(installed.resolved).toEqual({ commit: head, ref: 'main', version: '2.0.0', index });
+    expect((await target().get('notes'))?.resolved.index).toBe(index);
+  }, 60_000);
+
+  it('a listing of a format this does not know is refused whole', async () => {
+    const index = join(work, 'v9.json');
+    writeFileSync(index, JSON.stringify({ version: 9, plugins: [{ name: 'notes' }] }));
+
+    const refused = await failure(target().loadIndex(index));
+
+    expect(refused).toBeInstanceOf(api.PluginSourceError);
+    expect(refused.message).toContain(
+      'Plugin index says version 9; this installer reads version 1'
+    );
+  });
+
+  it('an object that does not say its format is refused as well — leaving version out skips nothing', async () => {
+    const index = join(work, 'undeclared.json');
+    const notes = {
+      name: 'notes',
+      version: '2.0.0',
+      repo: sshRemote,
+      path: 'packages/notes',
+      ref: 'main',
+    };
+    writeFileSync(index, JSON.stringify({ plugins: [notes] }));
+
+    const refused = await failure(target().loadIndex(index));
+    expect(refused).toBeInstanceOf(api.PluginSourceError);
+    expect(refused.message).toContain('does not say which format it is');
+
+    // and a bare array is the format itself, not a way around it
+    const bare = join(work, 'bare.json');
+    const { version, ...withoutVersion } = notes;
+    writeFileSync(bare, JSON.stringify([withoutVersion]));
+    const lax = await failure(target().loadIndex(bare));
+    expect(lax).toBeInstanceOf(api.PluginSourceError);
+    expect(lax.message).toBe(
+      'Index entry #0 ("notes"): "version" is missing: the version at "ref", ' +
+        'which is checked once the files are there'
+    );
+    expect(plugins()).toEqual([]);
   }, 60_000);
 
   it('a kind a product registered gets the same steps as the built-ins', async () => {

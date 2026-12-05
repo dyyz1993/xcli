@@ -61,17 +61,39 @@ export interface UrlSource {
 /** One plugin in a static index, as the installer hands it on. */
 export interface PluginIndexEntry {
   name: string;
+  /** the version the listing says the plugin is at; checked against package.json after the fetch */
+  version: string;
+  /** the repository, the directory in it and the ref, as the listing writes them */
+  source: GitSource;
+  /** the commit the listing says the git source is at; checked against HEAD after the fetch */
+  commit?: string;
   description?: string;
-  version?: string;
-  source: GitSource | NpmSource | UrlSource;
   /** permissions the listing declares for the plugin; the access report holds the code against them */
   permissions?: string[];
   /** the listing was reviewed by a maintainer: medium risk is disclosed, not asked */
   reviewed?: boolean;
+  /** the listing no longer maintains the plugin */
+  deprecated?: { message: string; replacedBy?: string };
+  /** the entry's other fields, as they were: what a product reads for itself (a site, a version floor, …) */
+  extra?: Record<string, unknown>;
 }
 
-/** A static index as published: an array of entries, or an object with a `plugins` array. */
-export type PluginIndexInput = readonly unknown[] | { plugins: readonly unknown[] };
+/** A static index as read: its plugins, and — in the object form — when it last changed. */
+export interface PluginIndexDocument {
+  /** the format the index is in; there is one, `PLUGIN_INDEX_VERSION` */
+  version: number;
+  /** when the index last changed, as the index says it; for display only. A bare array says nothing. */
+  updated?: string;
+  plugins: PluginIndexEntry[];
+}
+
+/**
+ * A static index as given, before it is read: the object form or a bare array.
+ * Whether it is one is checked when it is read; the type only keeps out what
+ * is not an index at all.
+ */
+export type PluginIndexInput =
+  readonly unknown[] | { plugins: readonly unknown[]; [field: string]: unknown };
 
 export interface IndexSource {
   type: 'index';

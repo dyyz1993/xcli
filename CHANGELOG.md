@@ -18,14 +18,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     交给 npm），下载后校验 integrity 再解包
   - `url`：`https` 的 tarball 或单文件插件，可选 integrity 校验、大小上限、超时
   - `local`：本机目录（复制，不带 `.git`；本地是用户自己的代码，只告知不询问）
-  - `index`：静态插件索引（URL / 文件路径 / 对象），框架不内置任何默认索引地址
+  - `index`：静态插件索引（URL / 文件路径 / 对象），条目指向 git 仓库里的一个目录；框架不内置
+    任何默认索引地址
   - `install(source)` 接受结构化的 `PluginSource` 或简写字符串（`github:owner/repo/sub@ref`、
     `@scope/pkg@^1`、`./dir`、`index:<url>#<name>` 等，见 `docs/plugin-installer.md`）
   - 一个仓库 / 目录里有多个插件：`inspect()` 列出候选，`subdir` 指定其一，`installAll()` 全装
     （只取一次，逐个过闸门）；恰好只有一个时自动选它
   - 自定义来源：`sources.register(kind, acquirer)`，来源种类只负责把文件取到暂存目录，校验 / 闸门 /
     就位 / 清单对所有种类一致；用内置种类的名字注册即替换内置实现
-  - `update` / `uninstall` / `list` / `get` / `isInstalled` / `inspect` / `loadIndex`；错误类带 `code`
+  - `update` / `uninstall` / `list` / `get` / `isInstalled` / `inspect` / `readIndex` / `loadIndex`；错误类带 `code`
     （`PLUGIN_SOURCE_INVALID`、`PLUGIN_NOT_FOUND`、`PLUGIN_INVALID`、`PLUGIN_INTEGRITY_MISMATCH`、
     `PLUGIN_ACQUIRE_FAILED`、`PLUGIN_ALREADY_INSTALLED`、`PLUGIN_NOT_INSTALLED`）
 - 插件访问面报告与安装闸门 — `analyzePlugin` / `formatAccessReport` / `gateOnPluginAccess`：
@@ -41,6 +42,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     运行的那份（产品升级后框架换了位置），绝不新建，同名的真实目录也从不替换
   - `linkPluginRuntime(dirs, options?)` 导出，需要时可自行调用；链接失败不阻塞安装，
     记在 `plugin.warnings` 里
+- 静态索引只有一种格式，每一份索引都按它整份校验：
+  - 顶层是对象：`version` 必须是 `1`，`updated` 是 ISO 8601 时间，`plugins` 是数组。也接受裸数组，
+    它就是没有 `version` / `updated` 的同一种格式。对象不带 `version`，或 `version` 不是 1，整份拒绝
+    ——索引不能自己决定自己被读得多严
+  - 条目必填 `name / version / repo / path / ref`：`name` 是小写字母、数字和 `-`（最长 64）；`repo`
+    只能写成 `https://`、`ssh://` 或 `git@host:path`（不写 `file://`、本地路径、`owner/repo` 简写）；
+    `path` 是仓库内的相对路径（仓库根写 `"."`，不含 `..`、`\`、控制字符）；`ref` 不以 `-` 开头
+    （最长 200）；`commit` 是 40 位提交号；`permissions` 是访问面报告词表里的词、不重复；`reviewed`
+    是布尔值；`homepage` / `site` 是 http(s) 地址
+  - `name` 与 `repo + path` 各自唯一（同一个仓库的不同写法算同一个）；弃用条目的 `replacedBy`
+    必须在册。违反任一条**拒绝整份索引**并指出第几条、哪个字段
+  - 取回文件后核对清单说的话：`package.json.version` 必须等于条目的 `version`，HEAD 必须等于
+    条目的 `commit`，`path` 必须是直接含 `package.json` 的目录，否则报错、不落盘；条目没给
+    `commit` 时清单记录实际取到的提交
+  - 条目里框架不读的字段原样保留在 `entry.extra`；`deprecated` 条目照常安装，先在输出里说明
+  - 清单记录索引的来源（`resolved.index`）
+- `readPluginIndex(input)` / `loadPluginIndexDocument(from)` / `installer.readIndex(from)`：整份读，
+  拿得到 `version`、`updated` 和插件；`normalizePluginIndex` / `loadPluginIndex` /
+  `installer.loadIndex` 只给插件
+- `install(source, { name })`：给插件起一个与包名无关的名字（CLI 的 `--name`）
+- `install(source, { reviewed: true })`：调用方自己说「这一个评审过」——没有索引替它说的来源
+  （产品自带的 marketplace）也能让中风险插件只披露、不询问；高风险照旧不豁免。传了就压过清单里的
+  `reviewed`，不传则由清单决定。`installAll` 里对每一个插件都算，`update` 里不自动沿用
+- `PluginInstaller({ requireMetadata: true })`：`package.json` 没有元数据字段的插件拒绝安装，
+  而不是只警告
 - `exports` 增加 `require` 和 `default` 条件：CommonJS 插件可以 `require('@dyyz1993/xcli-core')`
   （Node 20.19+ / 22.12+ 支持 require ESM；更早的版本报 `ERR_REQUIRE_ESM`，而不是以前误导性的
   「找不到模块」）

@@ -13,7 +13,7 @@ source alike:
 | `npm`           | a package from a registry — the public one, or a private one the user's npm configuration knows | `@acme/greet`, `acme-greet@^2`, `acme-greet@next`                                                                                                         |
 | `url`           | a tarball, or one plugin file, over `https`                                                     | `https://example.com/greet.tgz`, `https://example.com/greet.js`                                                                                           |
 | `local`         | a directory on this machine                                                                     | `./greet`, `~/plugins/greet`, `/opt/greet`                                                                                                                |
-| `index`         | an entry of a static listing that points at one of the above                                    | `index:https://example.com/plugins.json#greet`                                                                                                            |
+| `index`         | an entry of a static index: a directory of a git repository                                    | `index:https://example.com/plugins.json#greet`                                                                                                            |
 | a product's own | whatever a source kind the product registered gets                                              | `<kind>:<value>`                                                                                                                                          |
 
 A product does not write an installer of its own. It passes the directory its
@@ -45,8 +45,9 @@ const installer = new PluginInstaller({
 ```
 
 Each plugin is one directory in it, named after its package without the
-scope — `@acme/greet` is installed as `greet` — unless the source names it
-otherwise. Next to them is the manifest, `.installed-plugins.json`, with one
+scope — `@acme/greet` is installed as `greet` — unless the source or the
+install names it otherwise. With `requireMetadata: true`, a plugin whose
+`package.json` has no `metadataField` is refused instead of warned about. Next to them is the manifest, `.installed-plugins.json`, with one
 entry per plugin: its source, the commit or version or digest it is at, and
 when it was installed.
 
@@ -79,7 +80,12 @@ await installer.install({ type: 'local', dir: '/home/ada/plugins/greet', name: '
 
 `parsePluginSource` turns a shorthand into the same data, for a CLI that wants
 to show what a string means before acting on it; `describePluginSource` renders
-one line for a prompt or a log.
+one line for a prompt or a log. `{ name }` calls the plugin something other
+than its package's name — what a CLI's `--name` is for:
+
+```typescript
+await installer.install('github:acme/greet', { name: 'welcome' });
+```
 
 A plugin that is already installed is not replaced: `install` throws
 `PluginAlreadyInstalledError`. Pass `{ force: true }` to replace it, or use
@@ -139,8 +145,10 @@ whether it uses logged-in sessions — and the gate acts on it:
 - medium or high risk from anywhere else: in a terminal the report is printed
   and the person is asked; without a terminal the install fails with
   `PluginAccessConfirmationRequiredError`, and `--yes` is the explicit consent;
-- a listing's entry marked `reviewed`: medium risk is disclosed, not asked; high
-  risk is never waived.
+- a plugin said to be reviewed: medium risk is disclosed, not asked; high risk
+  is never waived. A listing's entry says so with `reviewed: true`. Where no
+  listing does — a marketplace the product runs itself — the caller says so
+  with `install(source, { reviewed: true })`.
 
 ```typescript
 import { formatAccessReport, PluginAccessConfirmationRequiredError } from '@dyyz1993/xcli-core';
@@ -157,6 +165,9 @@ try {
 // the caller read the report and accepts it
 await installer.install('github:acme/greet', { yes: true });
 
+// the product knows this one was reviewed; no listing says so
+await installer.install({ type: 'marketplace', value: 'tools' }, { reviewed: true });
+
 // only look
 const { report } = await installer.inspect('github:acme/greet');
 process.stdout.write(formatAccessReport(report!) + '\n');
@@ -167,12 +178,16 @@ does not carry over.
 
 ## A static index
 
-An index is a JSON file — an array, or an object with a `plugins` array — that
-lists plugins and where to get them. A product hosts one, or leaves it to its
-users; the framework ships none and has no default address.
+An index is a JSON file that lists plugins and where to get them. There is one
+format: an object with `version`, `updated` and `plugins` — or, tolerated, a
+bare array, which is the same format without the first two. A product hosts
+one, or leaves it to its users; the framework ships none and has no default
+address.
 
 ```json
 {
+  "version": 1,
+  "updated": "2026-12-05T08:00:00Z",
   "plugins": [
     {
       "name": "greet",
@@ -181,26 +196,67 @@ users; the framework ships none and has no default address.
       "repo": "https://github.com/acme/plugins",
       "path": "packages/greet",
       "ref": "v1.2.0",
+      "commit": "3f6a1c9e2b7d4058a1c6e9f0b2d4357a8c9e0f12",
       "permissions": ["network"],
       "reviewed": true
     },
-    { "name": "tools", "npm": "@acme/tools@^1" },
-    { "name": "notes", "url": "https://example.com/notes-2.0.0.tgz", "integrity": "sha512-…" }
+    {
+      "name": "old-greet",
+      "version": "0.9.0",
+      "repo": "https://github.com/acme/plugins",
+      "path": "packages/greet-0",
+      "ref": "v0.9.0",
+      "deprecated": { "message": "Renamed", "replacedBy": "greet" }
+    }
   ]
 }
 ```
 
-Each entry has a `name` and exactly one source. Field names are forgiving:
-`npm` / `package`, `repo` / `git` / `repository` with `path` / `subdir` and
-`ref` / `branch` / `tag` / `commit`, or `url` / `tarball`. An entry's
-`permissions` are what the access report holds the code against; `reviewed`
-is a maintainer's word that the gate honours for medium risk.
+**There is one format, and every index is held to it.** An index is checked in
+full and refused as a whole when it breaks one rule: a bad entry may be the one
+that was tampered with, and an index that could choose how strictly it is read
+would only have to leave its `version` out. The error says which entry and
+which field. The object form needs `version` to be `1` and `updated` an ISO
+8601 time. Every entry:
+
+- `name`, `version`, `repo`, `path` and `ref`;
+- names unique, and one repository directory for one name — however the
+  repository is spelled: `https://host/owner/repo`, its `.git` form,
+  `git@host:owner/repo` and `ssh://git@host/owner/repo` are one;
+- `name` lower case letters, digits and `-`, at most 64 characters;
+- `repo` one of those ways of writing a repository: `https://`, `ssh://` or
+  `git@host:path` — never `file://`, a local path or `owner/repo`;
+- `path` relative to the repository's root (`"."` for the root): `/` between
+  folders, no `\`, no control character, no `.` or `..` in it;
+- `ref` a tag, a branch or a commit, not starting with `-`, at most 200
+  characters;
+- `commit`, when given, a full commit id;
+- `permissions` a list of the access report's vocabulary, each once;
+- `reviewed`, when given, `true` or `false`;
+- `homepage` and `site`, when given, `http://` or `https://` addresses;
+- a deprecated entry's `replacedBy` naming another entry of the index.
+
+Then the listing is taken at its word once the files are there: the
+`package.json`'s version has to be the entry's `version`, and HEAD its
+`commit`; `path` has to be the directory that holds the `package.json`. If any
+of that is not so, nothing lands. When the entry names no `commit`, the one
+that was fetched is what the manifest records. A deprecated entry is installed,
+and says so first. The manifest records the index it came from.
+
+An entry's `permissions` are what the access report holds the code against;
+`reviewed` is a maintainer's word that the gate honours for medium risk. The
+caller may say that word itself, with `install(source, { reviewed: true })`;
+given, it outranks the entry. The fields the framework does not read are kept
+as they were, on `entry.extra`, for the product's own — a site, a version
+floor, dependencies. What only the product can judge is not judged here: that
+the name is not one of its built-in plugins', that it matches the plugin's own
+metadata, a minimum product version.
 
 ```typescript
 import { formatPluginIndex } from '@dyyz1993/xcli-core';
 
-const plugins = await installer.loadIndex('https://example.com/plugins.json');
-process.stdout.write(formatPluginIndex(plugins) + '\n');
+const { updated, plugins } = await installer.readIndex('https://example.com/plugins.json');
+process.stdout.write(`Updated ${updated}\n${formatPluginIndex(plugins)}\n`);
 
 await installer.install({
   type: 'index',

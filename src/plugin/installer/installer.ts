@@ -7,6 +7,7 @@ import { treeDigest } from './digest.js';
 import { execFileText } from './exec.js';
 import {
   PluginAlreadyInstalledError,
+  PluginIntegrityError,
   PluginInvalidError,
   PluginNotFoundError,
   PluginNotInstalledError,
@@ -24,7 +25,7 @@ import { acquireGit } from './git.js';
 import { acquireLocal } from './local.js';
 import { readManifest, removeManifestEntry, upsertManifestEntry } from './manifest.js';
 import { acquireNpm } from './npm.js';
-import { findIndexEntry, loadPluginIndex } from './plugin-index.js';
+import { findIndexEntry, loadPluginIndex, loadPluginIndexDocument } from './plugin-index.js';
 import { linkPluginRuntime } from '../plugin-runtime.js';
 import {
   describePluginSource,
@@ -39,6 +40,7 @@ import type {
   AcquireResult,
   InstallIo,
   PluginCandidate,
+  PluginIndexDocument,
   PluginIndexEntry,
   PluginIndexInput,
   PluginSource,
@@ -49,14 +51,25 @@ import { acquireUrl } from './url.js';
 import { verifyPlugin } from './verify.js';
 
 const DEFAULT_TIMEOUT_MS = 300_000;
+/** The package.json key that holds a plugin's metadata when the product names none. */
+const DEFAULT_METADATA_FIELD = 'xcli';
 const BUILTIN_KINDS: readonly string[] = ['git', 'npm', 'local', 'url', 'index'];
 /** Staging roots are `.<this>.staging-<hex>` inside the plugins directory. */
 const STAGING_NAME = 'incoming';
 
 /** What a listing (an index entry) says about a plugin, beyond where its files are. */
 interface Listing {
+  /** an index named the files: its `path` is the directory that holds the package.json */
+  fromIndex: boolean;
   reviewed?: boolean;
   permissions?: string[];
+  /** the version the listing says the plugin is; checked against package.json */
+  version?: string;
+  /** the commit the listing says a git source is at; checked against HEAD */
+  commit?: string;
+  deprecated?: { message: string; replacedBy?: string };
+  /** where the listing was read from, for the manifest */
+  index?: string;
 }
 
 export interface PluginInstallerOptions {
@@ -68,6 +81,8 @@ export interface PluginInstallerOptions {
   pluginsDir: string;
   /** the package.json key that holds the plugin metadata; default `'xcli'` */
   metadataField?: string;
+  /** refuse a plugin whose package.json has no such key, instead of warning about it */
+  requireMetadata?: boolean;
   /** the CLI's name, only used to word the "plugin inspect" hints; no hint without it */
   productName?: string;
   /** hosts that are package infrastructure rather than user sites; see the access report */
@@ -93,9 +108,19 @@ export interface InstallOptions {
   force?: boolean;
   /** the caller read the access report and accepts it (see access-gate.ts) */
   yes?: boolean;
+  /**
+   * The caller knows this plugin was reviewed — an entry of a marketplace the
+   * product runs itself, for instance, where no index says so. A plugin that is
+   * merely medium risk is then disclosed and installed where it would be asked
+   * about; high risk is never waived by it. Left out, the listing's own
+   * `reviewed` decides; given, it outranks the listing.
+   */
+  reviewed?: boolean;
   io?: InstallIo;
   /** per program call and download; default the installer's */
   timeoutMs?: number;
+  /** what to call the plugin, instead of its package's name — a CLI's `--name` */
+  name?: string;
 }
 
 export type InstallPhase = 'acquire' | 'verify' | 'gate' | 'place';
@@ -151,6 +176,7 @@ export class PluginInstaller {
   readonly sources: SourceRegistry;
 
   private readonly metadataField: string | undefined;
+  private readonly requireMetadata: boolean;
   private readonly productName: string | undefined;
   private readonly infrastructureHosts: string[] | undefined;
   private readonly io: InstallIo;
@@ -171,6 +197,7 @@ export class PluginInstaller {
     }
     this.pluginsDir = resolve(options.pluginsDir.trim());
     this.metadataField = options.metadataField;
+    this.requireMetadata = options.requireMetadata === true;
     this.productName = options.productName;
     this.infrastructureHosts = options.infrastructureHosts;
     this.io = options.io ?? { input: process.stdin, output: process.stderr };
@@ -203,7 +230,7 @@ export class PluginInstaller {
   install(source: PluginSource | string, options: InstallOptions = {}): Promise<InstalledPlugin> {
     return this.exclusive(async () => {
       const { source: normalized, listing } = await this.resolveSource(source);
-      this.assertNotInstalled(this.expectedName(normalized), options);
+      this.assertNotInstalled(options.name ?? this.expectedName(normalized), options);
       return this.installOne(normalized, listing, options);
     });
   }
@@ -281,7 +308,7 @@ export class PluginInstaller {
         infrastructureHosts: this.infrastructureHosts,
         declaredPermissions: listing.permissions,
       });
-      return { name: this.nameOf(normalized, pkg, {}), report, candidates: [], warnings };
+      return { name: this.nameOf(normalized, pkg, {}, {}), report, candidates: [], warnings };
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -303,14 +330,26 @@ export class PluginInstaller {
    * Install the recorded source of `name` again and keep what comes back.
    *
    * An update is new code: it goes through the gate again, and a listing's
-   * review does not carry over. `changed` says whether what is installed now
-   * is another commit, version or digest than before.
+   * review does not carry over. The caller may say again that it was reviewed
+   * (`reviewed`). `changed` says whether what is installed now is another
+   * commit, version or digest than before.
    */
   update(name: string, options: InstallOptions = {}): Promise<UpdateResult> {
     return this.exclusive(async () => {
+      // An update is the recorded source again: never a new name.
       const previous = this.entryOf(name);
       const { source } = await this.resolveSource(previous.source);
-      const plugin = await this.installOne(source, {}, { ...options, force: true });
+      const plugin = await this.installOne(
+        source,
+        { fromIndex: false },
+        {
+          force: true,
+          yes: options.yes,
+          reviewed: options.reviewed,
+          io: options.io,
+          timeoutMs: options.timeoutMs,
+        }
+      );
       return { plugin, changed: !sameResolved(previous.resolved, plugin.resolved), previous };
     });
   }
@@ -331,7 +370,16 @@ export class PluginInstaller {
     return (await this.get(name)) !== undefined;
   }
 
-  /** Read a static index: an `http(s)://` URL, a file path, or the parsed index itself. */
+  /**
+   * Read a static index whole: the format, when the index last changed, and
+   * its plugins. `from` is an `http(s)://` URL, a file path, or the listing itself.
+   * Every entry is checked, and the whole index is refused for any breach.
+   */
+  readIndex(from: string | PluginIndexInput): Promise<PluginIndexDocument> {
+    return loadPluginIndexDocument(from, { fetch: this.fetch, timeoutMs: this.timeoutMs });
+  }
+
+  /** The plugins of a static index — `readIndex` without the format and the time. */
   loadIndex(from: string | PluginIndexInput): Promise<PluginIndexEntry[]> {
     return loadPluginIndex(from, { fetch: this.fetch, timeoutMs: this.timeoutMs });
   }
@@ -374,16 +422,23 @@ export class PluginInstaller {
       placed = withSubdir(source, candidates[0].subdir);
     }
 
-    const pkg = readPluginPackage(context.stagingDir);
-    const name = this.nameOf(placed, pkg, acquired);
+    const pkg = readPluginPackage(context.stagingDir, { metadataField: this.metadataField });
+    const name = this.nameOf(placed, pkg, acquired, options);
     this.assertNotInstalled(name, options);
+    this.assertListingSatisfied(name, pkg, acquired, listing);
 
     const verify = verifyPlugin(context.stagingDir, { metadataField: this.metadataField });
+    if (this.requireMetadata && pkg && pkg.metadata === undefined) {
+      throw new PluginInvalidError(
+        `"${name}" has no "${this.metadataField ?? DEFAULT_METADATA_FIELD}" metadata in its ` +
+          'package.json, and this installer requires it'
+      );
+    }
     this.progress('gate', `Reading what "${name}" can do`);
     await gateOnPluginAccess({
       dir: context.stagingDir,
       source: source.type,
-      reviewed: listing.reviewed === true,
+      reviewed: (options.reviewed ?? listing.reviewed) === true,
       yes: options.yes ?? this.yes,
       io: context.io,
       metadataField: this.metadataField,
@@ -402,6 +457,8 @@ export class PluginInstaller {
       ...(pkg?.version ? { version: pkg.version } : {}),
       // A directory has no commit or version of its own: its files are what it is.
       ...(source.type === 'local' ? { tree: treeDigest(context.stagingDir) } : {}),
+      // Where the listing that named this plugin was read from.
+      ...(listing.index ? { index: listing.index } : {}),
     };
     // So the plugin can import the framework and `zod` once it is in place.
     // Nothing is downloaded: the links point at what this process runs with.
@@ -411,6 +468,16 @@ export class PluginInstaller {
       ...(acquired.warnings ?? []),
       ...runtime.warnings,
     ];
+    // The listing no longer maintains this plugin: said here, on paper, and
+    // kept with the plugin.
+    if (listing.deprecated) {
+      const { message, replacedBy } = listing.deprecated;
+      const note = `"${name}" is deprecated by its listing: ${message}${
+        replacedBy ? ` (use "${replacedBy}")` : ''
+      }.`;
+      context.io.output.write(`${note}\n`);
+      warnings.push(note);
+    }
     const installedAt = new Date().toISOString();
 
     const target = join(this.pluginsDir, name);
@@ -440,7 +507,7 @@ export class PluginInstaller {
         ? parsePluginSource(input, { customKinds: this.customKinds() })
         : input;
     const source = normalizePluginSource(parsed);
-    if (source.type !== 'index') return { source, listing: {} };
+    if (source.type !== 'index') return { source, listing: { fromIndex: false } };
 
     const entries = await loadPluginIndex(source.index, {
       fetch: this.fetch,
@@ -453,7 +520,15 @@ export class PluginInstaller {
     }
     return {
       source: normalizePluginSource({ ...entry.source, name: entry.name }),
-      listing: { reviewed: entry.reviewed === true, permissions: entry.permissions },
+      listing: {
+        fromIndex: true,
+        reviewed: entry.reviewed === true,
+        permissions: entry.permissions,
+        version: entry.version,
+        commit: entry.commit,
+        deprecated: entry.deprecated,
+        index: typeof source.index === 'string' ? source.index : undefined,
+      },
     };
   }
 
@@ -480,13 +555,45 @@ export class PluginInstaller {
     return explicitName(source);
   }
 
-  /** The directory name: the source's `name`, else the package's name without its scope, else what the source is called. */
+  /**
+   * What the listing said the plugin is, it has to be. Checked on the staging
+   * directory, before the gate, so that a plugin that is not what the listing
+   * says never lands.
+   */
+  private assertListingSatisfied(
+    name: string,
+    pkg: { version?: string } | undefined,
+    acquired: AcquireResult,
+    listing: Listing
+  ): void {
+    if (!pkg && listing.fromIndex) {
+      throw new PluginInvalidError(
+        `"${name}" has no package.json: the listing's path is the directory that holds one`
+      );
+    }
+    const version = pkg?.version ?? acquired.version;
+    if (listing.version !== undefined && version !== listing.version) {
+      throw new PluginIntegrityError(
+        `"${name}" is version ${version ?? 'unknown'}; the listing says ${listing.version}`
+      );
+    }
+    const commit = acquired.resolved?.commit;
+    if (listing.commit !== undefined && commit !== listing.commit) {
+      throw new PluginIntegrityError(
+        `"${name}" is at commit ${commit ?? 'unknown'}; the listing says ${listing.commit}`
+      );
+    }
+  }
+
+  /** The directory name: the option's `name`, else the source's `name`, else the package's name without its scope, else what the source is called. */
   private nameOf(
     source: PluginSource,
     pkg: { name?: string } | undefined,
-    acquired: AcquireResult
+    acquired: AcquireResult,
+    options: Pick<InstallOptions, 'name'>
   ): string {
     const name =
+      options.name ??
       explicitName(source) ??
       scopelessOrNull(pkg?.name) ??
       scopelessOrNull(acquired.name) ??

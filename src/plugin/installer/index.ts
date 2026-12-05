@@ -26,8 +26,11 @@ export {
 } from './source.js';
 export type { ParseOptions } from './source.js';
 export {
-  loadPluginIndex,
+  PLUGIN_INDEX_VERSION,
+  readPluginIndex,
   normalizePluginIndex,
+  loadPluginIndexDocument,
+  loadPluginIndex,
   findIndexEntry,
   searchPluginIndex,
   formatPluginIndex,
@@ -54,6 +57,7 @@ export type {
   IndexSource,
   CustomSource,
   PluginIndexEntry,
+  PluginIndexDocument,
   PluginIndexInput,
   PluginCandidate,
   InstalledPlugin,
