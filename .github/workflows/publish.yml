@@ -40,7 +40,8 @@ permissions:
 
 jobs:
   core:
-    name: @dyyz1993/xcli-core
+    # Quoted because a plain YAML scalar may not start with `@`.
+    name: "@dyyz1993/xcli-core"
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.package == 'core')
     runs-on: ubuntu-latest
     permissions:
