@@ -1,4 +1,9 @@
-// Helpers shared by plugin installers
+// The plugin installer, and the parts a product may need on their own
+export * from './installer/index.js';
+export { downloadToFile } from './installer/download.js';
+export type { DownloadOptions, DownloadResult } from './installer/download.js';
+
+// Helpers kept from the earlier installers
 export { extractTarGz, flattenPackageRoot, safeCleanup } from './installer/archive.js';
 export { verifyPlugin } from './installer/verify.js';
 export type { PluginVerifyResult, VerifyPluginOptions } from './installer/verify.js';

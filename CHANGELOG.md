@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- 插件安装器 `PluginInstaller`：安装方式的唯一实现，目录由调用方传入（`pluginsDir` 必填）。同一个
+  流程走完所有来源——取到暂存目录 → 校验入口 → 访问闸门 → 原子就位（失败不留痕）→ 写清单
+  `.installed-plugins.json`（来源 + 确切版本）。内置五种来源：
+  - `git`：远端仓库或其中某个子目录，按分支 / tag / commit 浅取，记录 commit；全部走 `execFile`
+    参数数组，不过 shell，`GIT_TERMINAL_PROMPT=0` 不弹凭据提示
+  - `npm`：由 `npm pack` 解析与下载（作用域、版本范围、dist-tag、私有 registry、`.npmrc` 鉴权都
+    交给 npm），下载后校验 integrity 再解包
+  - `url`：`https` 的 tarball 或单文件插件，可选 integrity 校验、大小上限、超时
+  - `local`：本机目录（复制，不带 `.git`；本地是用户自己的代码，只告知不询问）
+  - `index`：静态插件索引（URL / 文件路径 / 对象），框架不内置任何默认索引地址
+  - `install(source)` 接受结构化的 `PluginSource` 或简写字符串（`github:owner/repo/sub@ref`、
+    `@scope/pkg@^1`、`./dir`、`index:<url>#<name>` 等，见 `docs/plugin-installer.md`）
+  - 一个仓库 / 目录里有多个插件：`inspect()` 列出候选，`subdir` 指定其一，`installAll()` 全装
+    （只取一次，逐个过闸门）；恰好只有一个时自动选它
+  - 自定义来源：`sources.register(kind, acquirer)`，来源种类只负责把文件取到暂存目录，校验 / 闸门 /
+    就位 / 清单对所有种类一致；用内置种类的名字注册即替换内置实现
+  - `update` / `uninstall` / `list` / `get` / `isInstalled` / `inspect` / `loadIndex`；错误类带 `code`
+    （`PLUGIN_SOURCE_INVALID`、`PLUGIN_NOT_FOUND`、`PLUGIN_INVALID`、`PLUGIN_INTEGRITY_MISMATCH`、
+    `PLUGIN_ACQUIRE_FAILED`、`PLUGIN_ALREADY_INSTALLED`、`PLUGIN_NOT_INSTALLED`）
 - 插件访问面报告与安装闸门 — `analyzePlugin` / `formatAccessReport` / `gateOnPluginAccess`：
   安装前静态扫描插件源码会用到的 Node 能力（shell、动态代码、环境变量、文件、网络、进程等），
   风险高的插件在安装前须经确认；`metadataField`、`infrastructureHosts`、`declaredPermissions`、
@@ -16,6 +35,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- **破坏性** 旧的安装器家族整体删除，由 `PluginInstaller` 取代（见上「Added」）：
+  `PluginInstallerRegistry`、`PluginInstaller`、`PluginInstallerType`、`InstallOptions`、
+  `PluginInstance`（导出名 `InstalledPluginInstance`）、`LocalInstaller`、`NpmInstaller`、
+  `GitInstaller`、`UrlInstaller`、`BuiltinInstaller`、`detectSourceType`、`deriveName`、
+  `SourceType`，以及 `downloadToFile`（无大小上限、不可注入 fetch 的旧版）。
+  旧实现的问题：git 克隆是 `execSync` 拼字符串、不认子目录、不钉 commit；npm / url / git 各装到
+  不同的子目录（`node_modules/`、`url-plugins/`、插件根目录），没有统一的清单，也没有闸门。
+  迁移对照：
+
+  | 以前 | 现在 |
+  |---|---|
+  | `new PluginInstallerRegistry({ pluginsDir })` | `new PluginInstaller({ pluginsDir, productName })` |
+  | `registry.install('git', url)` | `installer.install(url)` 或 `installer.install({ type: 'git', url })` |
+  | `registry.install('npm', name, { registry })` | `installer.install({ type: 'npm', spec: name, registry })` |
+  | `registry.install('local', dir)`（只登记、不复制） | `installer.install({ type: 'local', dir })`（复制进插件目录） |
+  | `registry.install('url', url)`（单文件） | `installer.install({ type: 'url', url })`（tarball 或单文件） |
+  | `registry.install('builtin', name)` | 内置插件不走安装器：把目录交给加载器（`pluginDirs` / `loadPlugin(path)`） |
+  | `registry.listAll()` / `installer.list()` | `installer.list()`（读清单） |
+  | `registry.update(id)` / `registry.uninstall(id)` | `installer.update(name)` / `installer.uninstall(name)`，`name` 是插件目录名 |
+  | `detectSourceType(source)` / `deriveName(source, type)` | `parsePluginSource(source)` / `describePluginSource(source)` |
+
+  npm 插件不再装进 `<pluginsDir>/node_modules/<name>`，而是和其它来源一样装进
+  `<pluginsDir>/<name>`（去掉 scope）。仍然导出：`extractTarGz`、`flattenPackageRoot`、
+  `verifyPlugin`、`safeCleanup`。
 - 已废弃的常量 `CONFIG_DIR`、`SESSION_DIR`、`DAEMON_CONFIG_PATH`、`DAEMON_SOCKET_PATH`、
   `DEFAULT_CHROMIUM_PATH`、`DAEMON_PORT`（`src/constants.ts`）。它们把 `~/.xcli` 写死在框架里；
   请改用 `createPaths(core.config)`、`getChromiumPath(core)`、`getDaemonPort(core)`

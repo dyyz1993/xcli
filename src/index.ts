@@ -173,6 +173,11 @@ export type { WSMessage, WSServerConfig, WSMessageHandler } from './daemon/ws-se
 export { WSClient } from './daemon/ws-client.js';
 export type { WSClientConfig, WSMessageCallback, WSEventCallback } from './daemon/ws-client.js';
 
+// The plugin installer: every source kind, one install, the access gate, the manifest
+export * from './plugin/installer/index.js';
+export { downloadToFile } from './plugin/installer/download.js';
+export type { DownloadOptions, DownloadResult } from './plugin/installer/download.js';
+
 // Plugin installation utility functions
 export { extractTarGz, flattenPackageRoot, verifyPlugin, safeCleanup } from './plugin/index.js';
 export type { PluginVerifyResult, VerifyPluginOptions } from './plugin/index.js';

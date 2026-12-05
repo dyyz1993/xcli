@@ -1,0 +1,301 @@
+# Plugin Installer
+
+Guide to installing plugins with `@dyyz1993/xcli-core`.
+
+## What it is
+
+`PluginInstaller` installs plugins into one directory, from every kind of
+source alike:
+
+| Source          | What it gets                                                                                    | Shorthand examples                                                                                                                                        |
+| --------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `git`           | a repository, or one directory inside one, at a branch, a tag or a commit                       | `github:acme/greet`, `github:acme/plugins/packages/greet@v1.2.0`, `https://git.example.com/acme/greet.git#main:src`, `git@git.example.com:acme/greet.git` |
+| `npm`           | a package from a registry — the public one, or a private one the user's npm configuration knows | `@acme/greet`, `acme-greet@^2`, `acme-greet@next`                                                                                                         |
+| `url`           | a tarball, or one plugin file, over `https`                                                     | `https://example.com/greet.tgz`, `https://example.com/greet.js`                                                                                           |
+| `local`         | a directory on this machine                                                                     | `./greet`, `~/plugins/greet`, `/opt/greet`                                                                                                                |
+| `index`         | an entry of a static listing that points at one of the above                                    | `index:https://example.com/plugins.json#greet`                                                                                                            |
+| a product's own | whatever a source kind the product registered gets                                              | `<kind>:<value>`                                                                                                                                          |
+
+A product does not write an installer of its own. It passes the directory its
+plugins live in; the framework does the rest, the same way for every source:
+
+1. the source kind brings the plugin's files into a staging directory next to
+   the plugins;
+2. the files are checked — an `index.ts` or `index.js` where the loader looks;
+3. the access report is made and the gate asks, unless the risk is low, the
+   plugin is local, or consent was given;
+4. the staging directory is renamed into place; a failed install leaves
+   nothing behind;
+5. where the plugin came from and which exact version it is — a commit, a
+   version, a digest — is written to the manifest, so updates and removals
+   need nothing else.
+
+## The plugins directory
+
+The installer needs a directory; the framework has none of its own.
+
+```typescript
+import { PluginInstaller } from '@dyyz1993/xcli-core';
+
+const installer = new PluginInstaller({
+  pluginsDir: '/home/ada/.acme/plugins',
+  productName: 'acme',
+});
+```
+
+Each plugin is one directory in it, named after its package without the
+scope — `@acme/greet` is installed as `greet` — unless the source names it
+otherwise. Next to them is the manifest, `.installed-plugins.json`, with one
+entry per plugin: its source, the commit or version or digest it is at, and
+when it was installed.
+
+After installing, the plugin is where the loader looks:
+
+```typescript
+const plugin = await installer.install('github:acme/greet');
+await core.loader.loadPlugin(plugin.path);
+```
+
+## Installing
+
+```typescript
+// a shorthand string …
+await installer.install('github:acme/greet');
+await installer.install('@acme/greet@^1');
+await installer.install('./greet');
+
+// … or the same source as data
+await installer.install({ type: 'git', url: 'https://github.com/acme/greet', ref: 'v1.2.0' });
+await installer.install({ type: 'npm', spec: '@acme/greet', registry: 'https://npm.example.com' });
+await installer.install({ type: 'local', dir: '/home/ada/plugins/greet', name: 'greet' });
+```
+
+`parsePluginSource` turns a shorthand into the same data, for a CLI that wants
+to show what a string means before acting on it; `describePluginSource` renders
+one line for a prompt or a log.
+
+A plugin that is already installed is not replaced: `install` throws
+`PluginAlreadyInstalledError`. Pass `{ force: true }` to replace it, or use
+`update`.
+
+### What a name in a shorthand means
+
+A bare name is an npm package, even when a directory of that name exists next
+to the current one: `greet` installs the package, `./greet` the directory.
+
+A `local:` source copies the directory as it is, without its `.git`. A `git`
+source takes a remote only — `file://` and plain paths are not remotes — and
+fetches one commit, shallow, narrowed to the subdirectory when there is one.
+
+### One repository, several plugins
+
+A repository that holds several plugins has none at its root. Name the one you
+want by its directory, or install them all:
+
+```typescript
+// which plugins does it hold?
+const { candidates } = await installer.inspect('github:acme/plugins');
+// [{ name: 'greet', subdir: 'packages/greet' }, …]
+
+await installer.install('github:acme/plugins/packages/greet');
+await installer.install({
+  type: 'git',
+  url: 'https://github.com/acme/plugins',
+  subdir: 'packages/greet',
+});
+
+// all of them, each through the gate on its own; the repository is fetched once
+await installer.installAll('github:acme/plugins');
+```
+
+`install` on such a repository without naming one throws `PluginInvalidError`
+with the list. A source that holds exactly one plugin below its root installs
+that one.
+
+`installAll` stops at the first plugin it cannot install — one that is
+installed already, or one the gate refuses — and throws that plugin's error;
+the plugins before it are installed. To bring a repository's plugins up to
+date whatever is there, install it again with `{ force: true }`.
+
+A plugin has to arrive built: the installer looks for `index.ts` or
+`index.js` and runs no build scripts.
+
+## The access gate
+
+A plugin runs in the CLI's process with the user's privileges. Before anything
+is installed, the installer makes the access report — a static reading of the
+plugin's sources: the Node capabilities it reaches for, the hosts it talks to,
+whether it uses logged-in sessions — and the gate acts on it:
+
+- low risk: installed without a word;
+- a local directory: the user's own code; a high risk one is disclosed, never asked;
+- medium or high risk from anywhere else: in a terminal the report is printed
+  and the person is asked; without a terminal the install fails with
+  `PluginAccessConfirmationRequiredError`, and `--yes` is the explicit consent;
+- a listing's entry marked `reviewed`: medium risk is disclosed, not asked; high
+  risk is never waived.
+
+```typescript
+import { formatAccessReport, PluginAccessConfirmationRequiredError } from '@dyyz1993/xcli-core';
+
+const streams = { input: process.stdin, output: process.stderr };
+try {
+  await installer.install('github:acme/greet', { io: streams });
+} catch (error) {
+  if (error instanceof PluginAccessConfirmationRequiredError) {
+    // nobody could answer; the report is in error.report
+  }
+}
+
+// the caller read the report and accepts it
+await installer.install('github:acme/greet', { yes: true });
+
+// only look
+const { report } = await installer.inspect('github:acme/greet');
+process.stdout.write(formatAccessReport(report!) + '\n');
+```
+
+An update is new code: it goes through the gate again, and a listing's review
+does not carry over.
+
+## A static index
+
+An index is a JSON file — an array, or an object with a `plugins` array — that
+lists plugins and where to get them. A product hosts one, or leaves it to its
+users; the framework ships none and has no default address.
+
+```json
+{
+  "plugins": [
+    {
+      "name": "greet",
+      "version": "1.2.0",
+      "description": "Greets people",
+      "repo": "https://github.com/acme/plugins",
+      "path": "packages/greet",
+      "ref": "v1.2.0",
+      "permissions": ["network"],
+      "reviewed": true
+    },
+    { "name": "tools", "npm": "@acme/tools@^1" },
+    { "name": "notes", "url": "https://example.com/notes-2.0.0.tgz", "integrity": "sha512-…" }
+  ]
+}
+```
+
+Each entry has a `name` and exactly one source. Field names are forgiving:
+`npm` / `package`, `repo` / `git` / `repository` with `path` / `subdir` and
+`ref` / `branch` / `tag` / `commit`, or `url` / `tarball`. An entry's
+`permissions` are what the access report holds the code against; `reviewed`
+is a maintainer's word that the gate honours for medium risk.
+
+```typescript
+import { formatPluginIndex } from '@dyyz1993/xcli-core';
+
+const plugins = await installer.loadIndex('https://example.com/plugins.json');
+process.stdout.write(formatPluginIndex(plugins) + '\n');
+
+await installer.install({
+  type: 'index',
+  index: 'https://example.com/plugins.json',
+  name: 'greet',
+});
+await installer.install('index:https://example.com/plugins.json#greet');
+```
+
+## A source kind of your own
+
+A product can teach the installer a new way of getting files — its own
+service, a private protocol, an object store — and gets the five steps above
+for it like for any built-in source. A kind only brings the files into the
+staging directory; it does not verify, gate, place or record.
+
+```typescript
+import { join } from 'node:path';
+import {
+  downloadToFile,
+  extractTarGz,
+  flattenPackageRoot,
+  PluginInstaller,
+} from '@dyyz1993/xcli-core';
+
+interface VaultSource {
+  type: 'vault';
+  value: string; // "team/plugin@version"
+}
+
+const installer = new PluginInstaller({ pluginsDir, productName: 'acme' });
+
+// The handler declares the kind's shape itself; the context is typed for it.
+installer.sources.register('vault', async (source: VaultSource, { stagingDir, workDir, fetch }) => {
+  const [team, slug] = source.value.split('/');
+  const tarball = join(workDir, 'plugin.tgz'); // scratch space; removed afterwards
+  await downloadToFile(`https://vault.example.com/${team}/${slug}.tgz`, tarball, { fetch });
+  extractTarGz(tarball, stagingDir);
+  flattenPackageRoot(stagingDir);
+  return { resolved: { vault: source.value } }; // what "this exact plugin" means here
+});
+
+await installer.install('vault:acme/greet@1.2.0');
+await installer.install({ type: 'vault', value: 'acme/greet@1.2.0' });
+```
+
+The plugin is called what its package says, as for the built-ins. Files that
+carry no package name take the source's `name`, or the `name` the handler
+returns.
+
+`downloadToFile` is exported for this use: `https` only (or `http://` to
+localhost), streamed with a size limit and a timeout. The same handler can be
+given to the constructor as `sources: { vault }` — then it is a named function
+whose context parameter is typed `AcquireContext`. The context a kind is
+given has everything the built-ins use: the empty `stagingDir`, a scratch
+`workDir`, the installer's `fetch`, `run` (a program with an argument array,
+never a shell), `timeoutMs`, the streams and the `git` / `npm` programs.
+Whatever a kind throws, the installer discards the staging directory.
+Registering under a built-in's name replaces it — to route `npm` through a
+proxy of your own, for instance.
+
+## Updating, removing, listing
+
+```typescript
+const result = await installer.update('greet'); // the recorded source, fetched again
+if (result.changed) {
+  // another commit, version or digest than before
+}
+
+await installer.uninstall('greet');
+const installed = await installer.list();
+const one = await installer.get('greet');
+if (await installer.isInstalled('greet')) {
+  /* … */
+}
+```
+
+For a `git` plugin, `update` fetches the recorded branch, tag or commit again;
+one installed at a commit stays at that commit.
+
+## Errors
+
+Every error the installer throws has a `code`, so a CLI can tell them apart
+without matching on message text:
+
+| Class                                   | `code`                                | When                                                                                   |
+| --------------------------------------- | ------------------------------------- | -------------------------------------------------------------------------------------- |
+| `PluginSourceError`                     | `PLUGIN_SOURCE_INVALID`               | a source that makes no sense, or no such source kind                                   |
+| `PluginNotFoundError`                   | `PLUGIN_NOT_FOUND`                    | nothing answers: no such package, repository, ref, directory, URL, index entry         |
+| `PluginInvalidError`                    | `PLUGIN_INVALID`                      | the files arrived but are not a plugin, or the source holds several and none was named |
+| `PluginIntegrityError`                  | `PLUGIN_INTEGRITY_MISMATCH`           | a download is not what its digest says                                                 |
+| `PluginAcquireError`                    | `PLUGIN_ACQUIRE_FAILED`               | git, npm or the network failed; the cause is on `error.cause`                          |
+| `PluginAlreadyInstalledError`           | `PLUGIN_ALREADY_INSTALLED`            | a plugin of that name is installed and `force` was not set                             |
+| `PluginNotInstalledError`               | `PLUGIN_NOT_INSTALLED`                | nothing to update or remove under that name                                            |
+| `PluginAccessConfirmationRequiredError` | `PLUGIN_ACCESS_CONFIRMATION_REQUIRED` | the gate needs an answer nobody can give here; the report is on `error.report`         |
+| `PluginAccessDeclinedError`             | `PLUGIN_ACCESS_DECLINED`              | the report was shown and the person said no                                            |
+
+## What the installer does not do
+
+- It runs no build scripts: a plugin that has to be built must arrive built.
+- It installs no dependencies: what a plugin imports beyond the framework is
+  the plugin's to bring, or the product's to provide next to the plugins.
+- It does not load plugins. `install` puts files in place; loading is the
+  loader's (`loadPlugin(path)` / `scanAndLoad(dirs)`), after the gate has
+  let the plugin through.
