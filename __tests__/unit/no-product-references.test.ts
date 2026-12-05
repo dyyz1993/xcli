@@ -6,7 +6,9 @@ import { fileURLToPath } from 'url';
 /**
  * The framework belongs to every CLI that needs plugins, not to one of them.
  * The name of a product built on it has no place in its source, tests, docs,
- * README or changelog — not in a comment, not as an example value.
+ * scripts, README or changelog — not in a comment, not as an example value.
+ * Not in the working manual either: AGENTS.md is the first thing an agent
+ * reads here.
  *
  * The needle is assembled at run time so that this file does not contain the
  * literal either.
@@ -17,9 +19,12 @@ const ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 
 /** Directories are walked recursively; every other path is a single file. */
 const SCAN = [
+  'AGENTS.md',
+  'package.json',
   'src',
   '__tests__',
   'docs',
+  'scripts',
   '.github',
   'README.md',
   'CHANGELOG.md',
@@ -41,7 +46,7 @@ function listFiles(path: string): string[] {
 }
 
 describe('no product references', () => {
-  it('names no product built on the framework in source, tests, docs, README or changelog', () => {
+  it('names no product built on the framework anywhere in the repository', () => {
     const offenders = SCAN.flatMap((rel) => listFiles(resolve(ROOT, rel))).filter((file) =>
       readFileSync(file, 'utf-8').toLowerCase().includes(NEEDLE)
     );

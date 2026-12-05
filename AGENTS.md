@@ -5,13 +5,14 @@
 ## 0. 这个仓库是什么
 
 一个**通用的、与领域无关的插件化 CLI 框架**：插件加载、命令注册、scope、session、daemon、
-WebSocket、输出格式化、脚手架、RC 配置。任何基于它构建的 CLI（xbrowser、mpage/xpage 等）都依赖它。
+WebSocket、输出格式化、脚手架、RC 配置。任何需要插件的 CLI 都可以用它。
 
 - 2026-12-05 从 `dyyz1993/mpage` 的 `packages/core` 用 `git subtree split` 剥离成独立仓库，历史保留（75 个提交）。
 - **npm 包名不变**：仍是 `@dyyz1993/xcli-core`，只搬仓库位置。
-- 当前版本 0.19.x。剥离后有一个 breaking 改动要做（见 §2），届时发 0.20.0。
+- 版本：0.19.x 是剥离时的状态。0.20.0 起目录全部由调用方传入、安装器只有这一份实现——本手册描述的
+  就是这个状态，做了什么见 `CHANGELOG.md` 的 0.20.0 一节。
 
-## 1. 铁律（owner 定调，原话）
+## 1. 铁律（owner 定调；带引号的是原话）
 
 1. **底层库不得把自己的目录名强加给上层产品。**
    > 「你本来就是底层库，是自由度很高的，所以你不应该约束 X CLI……应该默认按照产品的 project name 为主，而不是要强制或者是提供 X CLI 这个目录。」
@@ -21,51 +22,76 @@ WebSocket、输出格式化、脚手架、RC 配置。任何基于它构建的 C
 2. **插件所有的下载/安装方式都由这一层实现。**
    > 「插件所有的下载方式应该都是由这个去实现才对。」
 
-   → 上层产品不应各写一份安装器。安装器（local / npm / git / url / 静态索引）在本仓库实现，是唯一实现；上层只传目标目录。
+   → 上层产品不应各写一份安装器。安装器（local / npm / git / url / 静态索引 / 自定义来源）在本仓库实现，是唯一实现；上层只传目标目录。
 
-3. **面向所有需要插件的产品，不只是 xbrowser。** 任何新 API 先问「xbrowser 之外的 CLI 用它别扭吗」。
+3. **面向所有需要插件的产品，不只是某一个。** 任何新 API 先问「换一个 CLI 来用它，别扭吗」。
 
-## 2. 待做（按顺序，每个独立 PR）
+4. **仓库里不出现任何下游产品的名字**（owner，2026-12-05）：源码、测试、文档、README、CHANGELOG、
+   提交说明、PR 文本都不行，注释和示例值里也不行。护栏是 `__tests__/unit/no-product-references.test.ts`；
+   新增顶层文件或目录时把它加进那份扫描清单。
 
-### ① 删 `.xcli` 默认值（breaking → 0.20.0）
+5. **加载方式要全。**
+   > 「要支持各种各样的插件加载方式。不管是自定义的、远程注册表的还是仓库的都 OK，包括一个仓库里面有多个插件，或者是一个 NPM 包的都行。」
 
-已知的硬编码（搬过来时的位置，改前重新 grep）：
+## 2. 现状（2026-12-05）
 
-| 位置 | 内容 |
-|---|---|
-| `src/constants.ts:25-30` | 已标 `@deprecated`，仍导出 `CONFIG_DIR = ~/.xcli` |
-| `src/debug/debug-host.ts:67-72` | `defaultPluginDirs()` 扫 `<cwd>/.xcli/plugins`、`../.xcli/plugins`、`~/.xcli/plugins` |
-| `src/session/session-persistence.ts:40` | 默认 `~/.xcli/sessions` |
-| `src/output/tips-engine.ts:9` | 提示文案写死 `~/.xcli/storage/<plugin-id>.json` |
-| `src/scaffold/templates/minimal-plugin.ts:49` | 模板注释写死 `~/.xcli/…` |
-| `__tests__/unit/constants-branches.test.ts` | 断言默认值是 `.xcli`——随实现一起改 |
+### ① 目录全部显式 — 已做（PR #5，breaking）
 
-做法：构造函数/工厂的目录参数改成**必填或显式可选**（未给 → 该能力不可用并报清楚的错），提示文案用调用方传入的名字或去掉路径。`constants.ts` 里那组 deprecated 常量直接删。
+框架不再提供任何基于产品名的默认目录。`FileSessionPersistence(baseDir)` 的 `baseDir` 必填；归档函数
+要先 `configureArchiveStore({ archiveDir })`；`createDebugHost()` 不传 `pluginDirs` 就不扫描任何目录；
+`CONFIG_DIR`、`CONFIG_FILE` 那组常量删了，改用 `createPaths(core.config)` 和
+`join(core.configDir, 'config.json')`。完整的破坏性清单在 `CHANGELOG.md` 的 0.20.0 一节。
 
-### ② 安装器重做
+同一批里的行为变更：命令返回 `fail()` 时退出码是 1（原来是 0，消息还不输出）。
 
-现状（`GitInstaller.install`）：`execSync(\`git clone ${repoUrl} ${targetDir}\`)`——字符串拼接（注入面）、无 `--depth 1`、只认仓库根目录、不钉 commit。xbrowser 那边另有一套稍好的（`execFile` + `--depth 1`，但同样不认子目录），两份都残缺。
+### ② 安装器 — 已做（PR #6、#11、#12、#15）
 
-要做：
-- 全部用 `execFile` 参数数组，不过 shell
-- git：`--depth 1`、**子目录**（sparse-checkout 或 clone 后进子目录）、**钉 commit**（记录 `rev-parse HEAD`，可指定 tag/ref）
-- 来源：local / npm / git / url / **静态索引**（一个 `index.json`，条目形如 `{name, version, repo, path, ref, permissions}`；安装器读索引后按 `repo + path + ref` 走 git 子目录安装。索引 URL 可配置，默认无）
-- 目标目录由调用方传
-- 校验 + 权限闸门挂在安装器里。xbrowser 的访问面报告（`dyyz1993/xbrowser` 的 `src/plugin/access-report.ts`，判定用例在 `tests/plugin/access-report.test.ts`）可以上提为通用能力——先读它，别重新发明
-- 可吸收 xbrowser `src/plugin/install-sources/*.ts` 里已验证的部分（tarball 解包、入口文件校验）
+`PluginInstaller`（`src/plugin/installer/`）是安装方式的唯一实现，`pluginsDir` 必填，插件装在哪个
+目录由调用方决定。要点：
 
-### ③ CI
+- 所有来源走同一条流程：取到暂存目录 → 校验入口 → 访问闸门 → 原子就位（失败不留痕）→ 写清单
+  `.installed-plugins.json`。外部命令一律 `execFile` 参数数组，不过 shell。
+- 来源：`git`（子目录、钉 commit）、`npm`（解析和下载交给 `npm pack`）、`url`（tarball 或单文件）、
+  `local`、`index`（静态索引，地址不内置默认值）；自定义来源 `sources.register(kind, acquirer)`。
+- 一个仓库 / npm 包里有多个插件：`inspect()` 列出候选，`subdir` 指定其一，`installAll()` 全装
+  （遇到第一个装不了的就停）。
+- 静态索引按它自己声明的格式校验（顶层 `version: 1`）：任一条不过，整份拒绝。
+- 访问面报告与安装闸门：`analyzePlugin` / `formatAccessReport` / `gateOnPluginAccess`。
+- 装好的插件能 import 到框架和运行时依赖（`zod` 等）：安装器在 `<pluginsDir>/node_modules/` 放链接，
+  加载器把**正在运行的那份**框架交给插件，并且只修链接、不新建。
 
-mpage 的 workflow 没跟过来。需要：PR 上跑 `pnpm run build && pnpm run typecheck && pnpm run lint && pnpm run test`；发版走 tag 触发 + `NPM_TOKEN`。
+契约与示例：`docs/plugin-installer.md`、`docs/plugin-system.md`。端到端用例（真 http、真 git 服务）：
+`__tests__/plugin/installer/e2e.test.ts`。
 
-### ④ 发版协调（唯一硬冲突）
+### ③ CI — 已做（PR #3、#9、#14）
 
-`@dyyz1993/xcli-core` 现在由 **mpage 的 CI** 用 mpage 的 `secrets.NPM_TOKEN` 发（`mpage/.github/workflows/publish.yml`，按 `packages/core/package.json` 路径触发）。本仓库接手前：
-1. owner 在本仓库 Settings → Secrets 配 `NPM_TOKEN`
-2. **mpage 停发 core**：`publish.yml` 的触发路径和 job 去掉 core，`packages/xcli-browser` / `create-xcli` 的 `workspace:*` 改成 npm 版本
-3. 顺序：先停 → 再从本仓库发 0.20.0。两边同时发会抢包名
+- PR 和 push：Node 20 / 22 / 24 各跑 `build`、`typecheck`、`lint`、`test`，最后跑 `test:artifact`——
+  用 `dist/` 在纯 Node 进程里加载 TS / ESM / CJS 三种插件。Vitest 读不到 `dist/`，产物只能这样验。
+- 发版：`.github/workflows/publish.yml`，推 `v<版本号>` tag 触发，tag 必须等于 `package.json` 的版本。
+  走 npm Trusted Publishing（OIDC），**没有、也不要配 `NPM_TOKEN`**。
 
-**做到需要 owner 配 secret 这一步时停下来问，不要绕。**
+### ④ 发版 — 剩这一件，由 owner 决定
+
+- 顺序：`dyyz1993/mpage` 先停发这个包（它的 `publish.yml` 去掉发 core 的那一步）→ 本仓库再发。
+- **推 tag 就是对外发版，必须 owner 在当前会话里明确放行。不要绕。**
+- npm 上的 Trusted Publisher 连接要在 **2026-12-07 07:24 UTC** 前由 `publish.yml` 成功发布一次，
+  否则作废、要重新注册。（第一次发布成功后把这一条删掉。）
+- 发任何版本之前先核对：要发的树必须包含 npm 上现有版本已有的东西。npm 的 0.19.1 带着放宽后的
+  handler 返回和 host context 成员，它们在本仓库的 PR #4 里；只合 #3 和 #14 就发 0.19.2，会把类型
+  声明发窄。
+- mpage 是另一个仓库：改它之前先告诉 owner，拿到明确的同意再动。
+
+### ⑤ 已知的小尾巴（都没做，要动就单独立 PR）
+
+- `pnpm run typecheck` 只查 `src/`（`tsconfig.json` 的 `include`），测试文件没有被类型检查。
+- 框架里还留着几处浏览器领域的东西：RC 配置里的 `browser.executablePath` 和 `getChromiumPath`、
+  `CommandContext` 上的 `cdpEndpoint` / `waitForHuman` / `detectAntiBot`、脚手架模板 `browser`。
+  下游在用，删之前先问。
+- 安装器不认 `.zip`，只认 tarball。
+- 测试每跑一次会在系统临时目录留下几十个空目录，不清理；个别测试会往真实的 HOME 写
+  （`~/.test-cli/cache/…`）。新写的测试用 `vi.stubEnv('HOME', …)`，并自己清掉自己建的目录。
+- `metadataField` 默认 `'xcli'`，`createDebugHost()` 不传 `storageDir` 时用 `tmpdir()/xcli-debug`：
+  这是框架自己的名字，不是产品名，暂时保留。
 
 ## 3. 日常工作方式
 
@@ -74,19 +100,23 @@ pnpm install            # 本仓库用 pnpm（lockfile 已入库；npm install �
 pnpm run build          # tsup → dist/
 pnpm run typecheck
 pnpm run lint           # eslint + prettier（.eslintrc.cjs / .prettierrc 在仓库根）
-pnpm run test           # vitest，68 文件 / 1274 用例
+pnpm run test           # vitest，83 个文件 / 约 1970 条
+pnpm run test:artifact  # 要先 build；用 dist/ 起一个产品，加载三种插件
 ```
 
 - 四项全绿再提 PR；commit 首行 ≤ 80 字符，类型前缀（feat/fix/docs/chore/refactor/test）。
+- 在 worktree 里不要跑 `pnpm`：那里的 `node_modules` 是指向主检出的软链，直接用 `node_modules/.bin/<tool>`。
 - **不在本机起浏览器。** 本仓库的测试都不起浏览器，保持这样——需要真浏览器的测试不属于框架。
-- 本机是远程桌面 + CI 机：`uptime` 1 分钟负载 > 18 时不要跑全量测试。
+- 本机是远程桌面 + CI 机：`uptime` 1 分钟负载 > 18 时不要在本机构建或跑全量测试，交给 CI。
 - 进程清理只用 PID，不按名字 kill。
-- **测试不依赖任何产品的插件目录**：用 `__tests__/fixtures/` 里的夹具插件（已有 `simple-plugin` `js-plugin` `debug-host-plugin` 等）。`debug-host.test.ts` 曾经去 mpage 的 `.xcli/plugins` 加载 `baidu`，那是反面教材。
+- **测试不依赖任何产品的插件目录**：用 `__tests__/fixtures/` 里的夹具插件（已有 `simple-plugin`
+  `js-plugin` `debug-host-plugin` 等）。`debug-host.test.ts` 曾经去另一个仓库的 `.xcli/plugins` 加载
+  站点插件，那是反面教材。
 
 ## 4. 不要做的事
 
-- 不改 `dyyz1993/xbrowser`、`dyyz1993/xbrowser-plugins`（那是 xbrowser 侧会话的）；不改 `mpage`（除非是 §2④ 的停发 PR，且先告诉 owner）
-- 不新增任何基于产品名的默认路径
+- 不改任何下游产品的仓库；不改 `dyyz1993/mpage`（除非是 §2④ 的停发 PR，且先告诉 owner）
+- 不新增任何基于产品名的默认路径；不在仓库里写任何下游产品的名字
 - 不在本仓库放站点插件——那是产品/插件仓库的事；这里只有框架 + 脚手架模板
 - 包名不改（`@dyyz1993/xcli-core`）
 
@@ -94,6 +124,6 @@ pnpm run test           # vitest，68 文件 / 1274 用例
 
 | 仓库 | 关系 |
 |---|---|
-| `dyyz1993/mpage` | 本仓库的来源；剥离后它依赖 npm 上的 core |
-| `dyyz1993/xbrowser` | 最大的下游；它自己的安装器（`src/plugin/install-sources/`）和 `.xcli` 路径会在 core 新版发布后删除 |
+| `dyyz1993/mpage` | 本仓库的来源；剥离后它依赖 npm 上的 core，不再发布这个包 |
+| 各下游产品的仓库 | 自己的那份安装器和 `.xcli` 路径在 core 0.20.0 发布后删除；由它们各自的会话负责，本仓库的 Agent 不碰 |
 | `dyyz1993/xcli-framework` `dyyz1993/xcli-v2` | 2026-05-03 的废弃实验（core 0.3.0），不要用、不要覆盖 |
