@@ -15,7 +15,7 @@ WebSocket、输出格式化、脚手架、RC 配置。任何需要插件的 CLI 
 - **仓库里现在是两个包**（PR #21）：根上仍是 `@dyyz1993/xcli-core`；`packages/create-xcli` 是脚手架
   `npm create xcli`，2026-12-05 从 `dyyz1993/mpage` 搬来，那边从此不再发它。模板本身一直在 core 里
   （`src/scaffold/`），`create-xcli` 只是包在模板外面的一层命令行。
-- 版本 `0.21.0`（PR #21）：模板生成的项目依赖 `{{coreRange}}`——见 §2⑥。**是否已发布以 npm 为准。**
+- 版本 `0.21.0`（PR #21，#22，#24）：模板生成的项目依赖 `{{coreRange}}`——见 §2⑥。**已于 2026-12-05 发布**。
 
 ## 1. 铁律（owner 定调；带引号的是原话）
 
@@ -87,8 +87,15 @@ WebSocket、输出格式化、脚手架、RC 配置。任何需要插件的 CLI 
   代码同 npm 上的 0.19.1，`dist/index.js` 逐字节相同）——它验证了 npm 的 Trusted Publisher 连接；
   `0.20.0`，tag `v0.20.0` 打在 `eff70c1`。`dyyz1993/mpage` 已先停发这个包
   （`dyyz1993/mpage#71`，`6f6a54e`）。
-- **已合进 `master`、还没发**（等 owner 放行）：core `0.21.0`（#21 脚手架包搬入，#22 `killAllDaemon`
-  的修复），`create-xcli` `0.4.0`（#21）。发完把这一条改掉。
+- **`0.21.0` 已发布**（2026-12-05 22:13，tag `v0.21.0` 打在 `bae92d7`，带 provenance）：#21、#22、#24
+  都在里面。从 registry 核对过：tarball 的 sha1 / sha512 与 registry 一致，5 个文件，0.20.0 的 164 个
+  导出都在（多了一个 `CORE_VERSION`），装进干净目录跑产物冒烟 10 项全过，用它生成的项目从 registry
+  装到 0.21.0、能构建、能跑。发布后 npm 花了约 4 分钟才可见，比前两次慢。
+- **`create-xcli` `0.4.0`：tag 已推，发布没成**。tag `create-xcli-v0.4.0` 打在 `bae92d7`；那次运行
+  （`47529909633`）走到 Publish 时 npm 答 `404 Not Found - PUT …/create-xcli`（"could not be found or
+  you do not have permission"）——npm 上还没给这个包配 Trusted Publisher 时就是这样，不是 403。配好之后
+  `gh run rerun 47529909633 --repo dyyz1993/xcli --failed` 重跑那一个任务，tag 不用动；发完把这一条
+  改掉。
 - 发一个版本 = 推 `v<版本号>` tag，tag 必须指向 `package.json` 里正是这个版本的提交。它触发
   `.github/workflows/publish.yml`，走 npm Trusted Publishing（OIDC）——**没有、也不要配 `NPM_TOKEN`**，
   也不要给 `actions/setup-node` 传 `token`。那份日志里的 `NODE_AUTH_TOKEN: XXXXX-XXXX-…` 是
@@ -142,7 +149,7 @@ WebSocket、输出格式化、脚手架、RC 配置。任何需要插件的 CLI 
   `generate` 的 `targetDir` **就是项目目录**，往同一个目录生成两次，第二次全算"覆盖"、`files` 为空。
 - browser 模板生成的 `src/commands/index.ts` 曾一直被截断到第 16 行、编译不过（模板字符串里有个没转义
   的反引号），是端到端第一次跑时发现的。
-- npm 上现有的 `create-xcli` 全都装不上，新的要等 owner 放行才发（§2④）。
+- npm 上现有的 `create-xcli` 全都装不上；修好的 `0.4.0` 的 tag 已推，等 npm 上的 Trusted Publisher（§2④）。
 
 ## 3. 日常工作方式
 
