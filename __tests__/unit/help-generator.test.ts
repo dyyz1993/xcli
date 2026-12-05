@@ -342,9 +342,10 @@ describe('HelpGenerator — generateSiteHelp', () => {
     expect(result).toContain('--help');
   });
 
-  it('should default cliName to xcli', () => {
-    const result = gen.generateSiteHelp('site', 'https://x.com', []);
-    expect(result).toContain("'xcli site");
+  it('should not invent a cliName when none is given', () => {
+    const result = gen.generateSiteHelp('Site', 'https://x.com', []);
+    expect(result).not.toContain('xcli');
+    expect(result).toContain("Use 'site <command> --help' for more info.");
   });
 
   it('should include emoji by default', () => {

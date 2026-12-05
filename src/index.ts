@@ -1,17 +1,7 @@
 export { Core } from './core.js';
 export type { CoreConfig } from './core.js';
 
-export {
-  createPaths,
-  getEnvVar,
-  getDefaultPort,
-  CONFIG_DIR,
-  SESSION_DIR,
-  DAEMON_CONFIG_PATH,
-  DAEMON_SOCKET_PATH,
-  DEFAULT_CHROMIUM_PATH,
-  DAEMON_PORT,
-} from './constants.js';
+export { createPaths, getEnvVar, getDefaultPort } from './constants.js';
 
 export type {
   XCLIAPI,
@@ -103,7 +93,6 @@ export {
   getDaemonPort,
   getViewerUrl,
   getAllConfigKeys,
-  CONFIG_FILE,
   CONFIG_KEY_MAP,
 } from './rc-config.js';
 export type { RcConfig, ConfigSource } from './rc-config.js';

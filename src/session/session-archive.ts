@@ -1,6 +1,5 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { homedir } from 'os';
 
 export interface ToolCallRecord {
   tool: string;
@@ -50,21 +49,20 @@ export interface SessionArchive {
 
 export interface ArchiveStoreConfig {
   archiveDir: string;
-  configDirName?: string;
 }
 
 let archiveDir: string | null = null;
-let configDirName = '.xcli';
-
 export function configureArchiveStore(config: ArchiveStoreConfig): void {
   archiveDir = config.archiveDir;
-  if (config.configDirName) {
-    configDirName = config.configDirName;
-  }
 }
 
 function getArchiveDir(): string {
-  return archiveDir ?? path.join(homedir(), configDirName, 'archives');
+  if (!archiveDir) {
+    throw new Error(
+      'Archive store is not configured: call configureArchiveStore({ archiveDir }) before using archives'
+    );
+  }
+  return archiveDir;
 }
 
 function getArchivePath(sessionId: string): string {

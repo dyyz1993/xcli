@@ -6,6 +6,13 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 
+describe('FileSessionPersistence', () => {
+  it('refuses to guess a directory when baseDir is missing', () => {
+    // @ts-expect-error baseDir is required; a JS caller can still omit it
+    expect(() => new FileSessionPersistence()).toThrow(/explicit baseDir/);
+  });
+});
+
 describe('SessionManager — persistence', () => {
   let manager: SessionManager;
   let tmpDir: string;

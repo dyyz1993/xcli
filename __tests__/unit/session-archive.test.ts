@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtempSync, rmSync, existsSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
@@ -48,6 +48,17 @@ function makeCommand(
     timestamp: Date.now(),
   };
 }
+
+describe('session-archive — unconfigured store', () => {
+  it('throws a clear error when configureArchiveStore was never called', async () => {
+    vi.resetModules();
+    const fresh = await import('../../src/session/session-archive.js');
+    expect(() => fresh.listArchives()).toThrow(/not configured/);
+    expect(() => fresh.listArchives()).toThrow(/configureArchiveStore\(\{ archiveDir \}\)/);
+    expect(() => fresh.loadArchive('s1')).toThrow(/not configured/);
+    expect(() => fresh.saveArchive(makeArchive('s1', 'n', []))).toThrow(/not configured/);
+  });
+});
 
 describe('session-archive', () => {
   beforeEach(() => {

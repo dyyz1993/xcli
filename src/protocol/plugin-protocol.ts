@@ -322,7 +322,7 @@ export class SiteInstanceImpl implements SiteInstance {
     this.url = config.url || '';
     this.config = config;
     this.storage = storage;
-    this.cliName = cliName ?? 'xcli';
+    this.cliName = cliName ?? '';
   }
 
   command<P extends ZodSchema = ZodSchema, R extends ZodSchema = ZodSchema>(
@@ -469,9 +469,10 @@ export class SiteInstanceImpl implements SiteInstance {
     }
     const loggedIn = await this.isLoggedIn();
     if (!loggedIn) {
+      const command = this.cliName ? `${this.cliName} ${this.name}` : this.name;
       throw new CommandError(
         'NOT_LOGGED_IN',
-        `请先登录: ${this.cliName} ${this.name} login --username <username> --password <password>`
+        `请先登录: ${command} login --username <username> --password <password>`
       );
     }
   }

@@ -1,9 +1,5 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { CONFIG_DIR } from './constants.js';
-
-/** @deprecated Use path.join(core.configDir, 'config.json') instead */
-export const CONFIG_FILE = path.join(CONFIG_DIR, 'config.json');
 
 export interface RcConfig {
   viewer?: {

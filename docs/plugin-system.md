@@ -354,33 +354,63 @@ site.command('search', {
 
 ### Loading Order
 
-The plugin loader scans directories in this order:
+The framework has **no default plugin directories**: it never scans a path on
+its own. Each product decides which directories it uses (typically a local
+directory, a parent-directory one and a user-global one, all named after the
+product) and passes that list to the loader. The list is scanned in order.
 
-1. `./.xcli/plugins/` — Current directory (local)
-2. `../.xcli/plugins/` — Parent directory
-3. `~/.xcli/plugins/` — User global directory
-
-Same-name plugins: local overrides global, last loaded wins.
+If two directories hold a plugin with the same name, `priority` decides:
+`'first-wins'` (the default) keeps the one from the earlier directory and skips
+the rest; `'last-wins'` loads every copy, the later one replacing the earlier.
 
 ### Manual Loading
 
 ```typescript
-import { PluginLoader } from '@dyyz1993/xcli-core';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { Core, PluginLoader } from '@dyyz1993/xcli-core';
 
-const loader = new PluginLoader();
+// A Core instance satisfies the CoreHost interface the loader needs
+const core = new Core({
+  name: 'my-cli',
+  version: '1.0.0',
+  description: 'My CLI',
+  configDirName: '.my-cli',
+  envPrefix: 'MY_CLI',
+  pluginDirs: [],
+});
+const loader = new PluginLoader(core);
 
-// Load single plugin
-const plugin = loader.loadPlugin('./plugins/my-plugin');
+// Load single plugin (await it — loading is async)
+const plugin = await loader.loadPlugin('./plugins/my-plugin');
 console.log('Loaded plugin:', plugin.id);
 
-// Scan and load all
-const plugins = loader.scanAndLoad([
-  './.xcli/plugins',
-  '../.xcli/plugins',
-  '~/.xcli/plugins',
+// Scan and load all (await it too). Node does not expand `~`, so build the
+// user-global path yourself; a directory that does not exist is skipped.
+const plugins = await loader.scanAndLoad([
+  './.my-cli/plugins',
+  '../.my-cli/plugins',
+  join(homedir(), '.my-cli', 'plugins'),
 ]);
 
 console.log('Loaded plugins:', plugins.length);
+```
+
+### Loading in tests (DebugHost)
+
+`DebugHost` follows the same rule: it needs `{ pluginDirs }` to load a plugin by
+name, while an absolute path works without it.
+
+```typescript
+import { createDebugHost } from '@dyyz1993/xcli-core';
+
+// By name — only searched in the directories you pass
+const host = createDebugHost({ pluginDirs: ['./fixtures'] });
+const handle = await host.load('my-plugin');
+
+// By absolute path — no pluginDirs needed
+const pathHost = createDebugHost();
+const pathHandle = await pathHost.load('/abs/path/to/my-plugin/index.ts');
 ```
 
 ### Hot Reload
