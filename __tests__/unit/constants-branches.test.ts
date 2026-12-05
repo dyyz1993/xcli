@@ -1,9 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import {
-  createPaths,
-  getEnvVar,
-  getDefaultPort,
-} from '../../src/constants.js';
+import { createPaths, getEnvVar, getDefaultPort } from '../../src/constants.js';
 import type { CoreConfig } from '../../src/core.js';
 import { join } from 'path';
 import { homedir } from 'os';
