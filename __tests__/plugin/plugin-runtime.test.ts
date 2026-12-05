@@ -15,6 +15,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import * as framework from '../../src/index.js';
 import { PluginLoader } from '../../src/plugin-loader.js';
 import type { Core, CoreConfig } from '../../src/core.js';
@@ -321,7 +322,8 @@ describe('runtimePackages', () => {
 
     expect(packages[0]).toEqual({
       name: FRAMEWORK_PACKAGE,
-      dir: expect.stringMatching(/xcli$/),
+      // the framework is where this test's own source is, whatever the checkout is called
+      dir: realpathSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..')),
     });
     const manifest = JSON.parse(readFileSync(join(packages[0].dir, 'package.json'), 'utf8')) as {
       dependencies: Record<string, string>;
