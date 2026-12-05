@@ -8,7 +8,7 @@ import {
   createWriteStream,
 } from 'node:fs';
 import { resolve } from 'node:path';
-import { execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { pipeline } from 'node:stream/promises';
 import { Readable } from 'node:stream';
 
@@ -53,12 +53,14 @@ export async function downloadToFile(url: string, destPath: string): Promise<voi
 }
 
 /**
- * Extract a `.tar.gz` archive into the target directory by shelling out to
- * `tar -xzf`. Creates the target directory if it does not exist.
+ * Extract a `.tar.gz` archive into the target directory by running `tar`
+ * (`tar -xzf <archive> -C <target>`) without a shell: the paths are passed as
+ * an argument array, so spaces and quotes in them are safe. Creates the
+ * target directory if it does not exist.
  */
 export function extractTarGz(tarballPath: string, targetDir: string): void {
   mkdirSync(targetDir, { recursive: true });
-  execSync(`tar -xzf "${tarballPath}" -C "${targetDir}"`, { stdio: 'pipe' });
+  execFileSync('tar', ['-xzf', tarballPath, '-C', targetDir], { stdio: 'pipe' });
 }
 
 /**

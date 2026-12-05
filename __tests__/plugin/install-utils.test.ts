@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtempSync, writeFileSync, rmSync, existsSync, readFileSync, mkdirSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -25,53 +27,6 @@ afterEach(() => {
   rmSync(tempDir, { recursive: true, force: true });
   vi.restoreAllMocks();
 });
-
-function buildTarGz(entries: Array<{ path: string; content: string }>): Buffer {
-  const tarball: Buffer[] = [];
-  for (const entry of entries) {
-    const header = Buffer.alloc(512);
-    const nameBuf = Buffer.from(entry.path, 'utf-8');
-    nameBuf.copy(header, 0, 0, Math.min(nameBuf.length, 100));
-    // Octal string fields, NUL/space terminated
-    header.write('0000644\0', 100, 'ascii');
-    header.write('0000000\0', 108, 'ascii');
-    header.write('0000000\0', 116, 'ascii');
-    const sizeOct = entry.content.length.toString(8).padStart(11, '0') + '\0';
-    header.write(sizeOct, 124, 'ascii');
-    // mtime: 8-byte octal + NUL
-    header.write('00000000000\0', 136, 'ascii');
-    // Skip 148-155 (checksum placeholder; fill with spaces)
-    header.write('        ', 148, 'ascii');
-    header.write('0', 156, 'ascii'); // typeflag = regular file
-    // ustar magic + version (required by GNU tar / BSD tar strict mode)
-    header.write('ustar\0', 257, 'ascii');
-    header.write('00', 263, 'ascii');
-    // uname / gname (owner/group)
-    header.write('root\0', 265, 'ascii');
-    header.write('root\0', 297, 'ascii');
-
-    // Compute and write checksum
-    let checksum = 0;
-    for (let i = 0; i < 512; i++) checksum += header[i];
-    const chkStr = checksum.toString(8).padStart(6, '0') + '\0 ';
-    header.write(chkStr, 148, 'ascii');
-
-    tarball.push(header);
-    const data = Buffer.from(entry.content, 'utf-8');
-    tarball.push(data);
-    const padLen = (512 - (data.length % 512)) % 512;
-    if (padLen > 0) tarball.push(Buffer.alloc(padLen));
-  }
-  // End-of-archive: two 512-byte zero blocks
-  tarball.push(Buffer.alloc(1024));
-  return Buffer.concat(tarball);
-}
-
-function gzip(buffer: Buffer): Buffer {
-  // Simple sync gzip wrapper using createGzip sync interface
-  const { gzipSync } = require('node:zlib') as typeof import('node:zlib');
-  return gzipSync(buffer);
-}
 
 describe('downloadToFile', () => {
   it('downloads remote URL body to destination file', async () => {
@@ -137,19 +92,27 @@ describe('downloadToFile', () => {
 });
 
 describe('extractTarGz', () => {
-  it('extracts tar.gz into target directory (invokes tar -xzf)', () => {
-    const tarball = buildTarGz([
-      { path: 'index.js', content: '// entry' },
-      { path: 'package.json', content: '{"name":"x"}' },
-    ]);
-    const gzPath = join(tempDir, 'pkg.tgz');
-    writeFileSync(gzPath, gzip(tarball));
+  it('extracts tar.gz into target directory (runs tar -xzf without a shell)', async () => {
+    const execFileAsync = promisify(execFile);
+    const srcDir = join(tempDir, 'build');
+    mkdirSync(join(srcDir, 'pkg', 'lib'), { recursive: true });
+    writeFileSync(join(srcDir, 'pkg', 'index.js'), '// entry', 'utf-8');
+    writeFileSync(join(srcDir, 'pkg', 'lib', 'x.js'), '// lib', 'utf-8');
 
-    const targetDir = join(tempDir, 'extracted');
+    // Both the archive path and the target contain a space and a double quote:
+    // a shell-string implementation would split or truncate them.
+    const archiveDir = join(tempDir, 'arc ve "dir');
+    mkdirSync(archiveDir, { recursive: true });
+    const gzPath = join(archiveDir, 'pk g".tgz');
+    await execFileAsync('tar', ['-czf', gzPath, '-C', srcDir, 'pkg']);
+
+    const targetDir = join(tempDir, 'ext ract "ed');
     extractTarGz(gzPath, targetDir);
 
-    expect(existsSync(join(targetDir, 'index.js'))).toBe(true);
-    expect(existsSync(join(targetDir, 'package.json'))).toBe(true);
+    expect(existsSync(join(targetDir, 'pkg', 'index.js'))).toBe(true);
+    expect(readFileSync(join(targetDir, 'pkg', 'index.js'), 'utf-8')).toBe('// entry');
+    expect(existsSync(join(targetDir, 'pkg', 'lib', 'x.js'))).toBe(true);
+    expect(readFileSync(join(targetDir, 'pkg', 'lib', 'x.js'), 'utf-8')).toBe('// lib');
   });
 });
 
