@@ -23,9 +23,10 @@
   "scripts": {
     "build": "tsup",
     "dev": "tsup --watch",
-    "lint": "eslint src/ && prettier --check \"src/**/*.ts\" \"__tests__/**/*.ts\"",
+    "lint": "eslint src/ \"scripts/**/*.mjs\" && prettier --check \"src/**/*.ts\" \"__tests__/**/*.ts\" \"scripts/**/*.mjs\"",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:artifact": "node scripts/artifact-smoke.mjs",
     "test:watch": "vitest"
   },
   "keywords": [
