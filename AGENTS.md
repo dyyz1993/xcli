@@ -87,6 +87,8 @@ WebSocket、输出格式化、脚手架、RC 配置。任何需要插件的 CLI 
   代码同 npm 上的 0.19.1，`dist/index.js` 逐字节相同）——它验证了 npm 的 Trusted Publisher 连接；
   `0.20.0`，tag `v0.20.0` 打在 `eff70c1`。`dyyz1993/mpage` 已先停发这个包
   （`dyyz1993/mpage#71`，`6f6a54e`）。
+- **已合进 `master`、还没发**（等 owner 放行）：core `0.21.0`（#21 脚手架包搬入，#22 `killAllDaemon`
+  的修复），`create-xcli` `0.4.0`（#21）。发完把这一条改掉。
 - 发一个版本 = 推 `v<版本号>` tag，tag 必须指向 `package.json` 里正是这个版本的提交。它触发
   `.github/workflows/publish.yml`，走 npm Trusted Publishing（OIDC）——**没有、也不要配 `NPM_TOKEN`**，
   也不要给 `actions/setup-node` 传 `token`。那份日志里的 `NODE_AUTH_TOKEN: XXXXX-XXXX-…` 是
@@ -111,8 +113,7 @@ WebSocket、输出格式化、脚手架、RC 配置。任何需要插件的 CLI 
 - npm 上现有的 `create-xcli`（0.1.0–0.3.0）**全都装不上**：清单里的依赖是 `workspace:*`（实测
   `npm install create-xcli@0.3.0` → `EUNSUPPORTEDPROTOCOL`）。本仓库里它的依赖写的是普通范围，
   `pnpm-workspace.yaml` 的 `linkWorkspacePackages` 让 pnpm 在仓库内把它解析到根上那份。
-- mpage 是另一个仓库：停发 core 的那一个 PR 已经合了。归档它、把 `create-xcli` 搬过来，owner 已于
-  2026-12-05 晚放行；归档的进展以 §5 为准。
+- `dyyz1993/mpage` 已于 2026-12-05 21:47 归档（只读），归档前做了什么见 §5。
 
 ### ⑤ 已知的小尾巴（都没做，要动就单独立 PR）
 
@@ -171,7 +172,7 @@ pnpm run test:scaffold  # 要先 build、要联网；五个模板各生成一个
 
 ## 4. 不要做的事
 
-- 不改任何下游产品的仓库；不改 `dyyz1993/mpage`（除非是 §2④ 的停发 PR，且先告诉 owner）
+- 不改任何下游产品的仓库。`dyyz1993/mpage` 已归档、只读，不要再动它（要改得先由 owner 取消归档）
 - 不新增任何基于产品名的默认路径；不在仓库里写任何下游产品的名字
 - 不在本仓库放站点插件——那是产品/插件仓库的事；这里只有框架、脚手架模板和脚手架包
   （`packages/create-xcli`）
@@ -181,6 +182,6 @@ pnpm run test:scaffold  # 要先 build、要联网；五个模板各生成一个
 
 | 仓库 | 关系 |
 |---|---|
-| `dyyz1993/mpage` | 本仓库的来源；剥离后它依赖 npm 上的 core，不再发布这个包，也不再发 `create-xcli`（2026-12-05 搬到了这里）。归档它 owner 已放行，做完会写在这里 |
+| `dyyz1993/mpage` | 本仓库的来源，2026-12-05 21:47 归档，`master` 停在 `19317c7`。归档前做完的：停发 core（`#71`）；README 顶上的迁址说明（`#72`）；把 owner 本地没推的提交推上去——`e3985ce`（npm 上 0.19.1 的 `gitHead`，用合并的方式，sha 不变）和 `feat/run-daemon-host` 上的两个；关掉最后一条 issue（`#70`，`killAllDaemon` 的 ENOENT，修在本仓库 #22）。`create-xcli` 是 2026-12-05 从它的 `packages/create-xcli` 搬来的（#21）。它的仓库描述没来得及改（归档后只读），README 顶部有迁址说明 |
 | 各下游产品的仓库 | 自己的那份安装器和 `.xcli` 路径在 core 0.20.0 发布后删除；由它们各自的会话负责，本仓库的 Agent 不碰 |
 | `dyyz1993/xcli-framework` `dyyz1993/xcli-v2` | 2026-05-03 的废弃实验（core 0.3.0），不要用、不要覆盖 |
