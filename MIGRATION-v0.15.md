@@ -3,6 +3,7 @@
 ## 概述
 
 `@dyyz1993/xcli-core` 从 `0.13.x` 升级到 `0.15.0`，包含两大变更：
+
 1. **Tips 系统重构** — `tips: string[]` → 结构化 `Tip[]`，支持 level + label，`ctx.tips` 随时推送
 2. **分层存储** — `ctx.storage` 扩展为四层（plugin/global/cache/tmp），`ctx.config` 接入 rc-config
 
@@ -15,6 +16,7 @@
 旧版 `tips: string[]` 只能在 return 时一次性传，无法表达严重程度，也无法在执行过程中增量推送。
 
 新版 `Tip` 支持：
+
 - **level** — `info` / `warn` / `error`，Core 自动渲染不同 icon
 - **label** — 可选标签，用于分类（如 `PAGINATION`、`AUTH`、`RATE_LIMIT`）
 - **ctx.tips** — 执行过程中随时推送，不用等 return
@@ -27,7 +29,7 @@ type TipLevel = 'info' | 'warn' | 'error';
 interface Tip {
   level: TipLevel;
   message: string;
-  label?: string;  // 可选，如 'PAGINATION'、'AUTH'
+  label?: string; // 可选，如 'PAGINATION'、'AUTH'
 }
 ```
 
@@ -51,7 +53,7 @@ handler: async (params, ctx) => {
   // return 只管 data，tips 已在 ctx 中收集
   return { data: allItems };
   // Core 自动合并 ctx.tips.collected 到 CommandResult.tips
-}
+};
 ```
 
 #### 用法 B：`tip` helper（return 时传）
@@ -73,16 +75,16 @@ handler: async (params, ctx) => {
 
 ### 1.4 Tips 使用场景
 
-| 场景 | level | label 示例 | 何时推送 |
-|------|-------|-----------|---------|
-| 采集进度 | `info` | — | 每页/每批次完成时 |
-| 分页失败但可跳过 | `warn` | `PAGINATION` | catch 块中 |
-| Token/登录即将过期 | `warn` | `AUTH` | 检查 token 有效期后 |
-| 速率限制被触发 | `warn` | `RATE_LIMIT` | API 返回 429 时 |
-| 数据校验不完整 | `warn` | `VALIDATION` | 字段缺失但非致命 |
-| 完全失败需用户介入 | `error` | `FATAL` | 无法继续执行时 |
-| 配置项缺失用默认值 | `info` | `CONFIG` | fallback 到默认值时 |
-| 缓存命中/未命中 | `info` | `CACHE` | 调试时可选开启 |
+| 场景               | level   | label 示例   | 何时推送            |
+| ------------------ | ------- | ------------ | ------------------- |
+| 采集进度           | `info`  | —            | 每页/每批次完成时   |
+| 分页失败但可跳过   | `warn`  | `PAGINATION` | catch 块中          |
+| Token/登录即将过期 | `warn`  | `AUTH`       | 检查 token 有效期后 |
+| 速率限制被触发     | `warn`  | `RATE_LIMIT` | API 返回 429 时     |
+| 数据校验不完整     | `warn`  | `VALIDATION` | 字段缺失但非致命    |
+| 完全失败需用户介入 | `error` | `FATAL`      | 无法继续执行时      |
+| 配置项缺失用默认值 | `info`  | `CONFIG`     | fallback 到默认值时 |
+| 缓存命中/未命中    | `info`  | `CACHE`      | 调试时可选开启      |
 
 ### 1.5 输出效果
 
@@ -128,11 +130,11 @@ return ok(data);
 ```typescript
 // ❌ 旧
 const tips = generateTips(error);
-console.log(tips[0]);  // string
+console.log(tips[0]); // string
 
 // ✅ 新
 const tips = generateTips(error);
-console.log(tips[0].message);  // .message
+console.log(tips[0].message); // .message
 ```
 
 ---
@@ -142,18 +144,19 @@ console.log(tips[0].message);  // .message
 ### 2.1 为什么改？
 
 旧版只有一个扁平的 `ctx.storage`，无法区分：
+
 - 插件私有数据 vs 全局共享数据
 - 持久化数据 vs 临时缓存
 - 带过期 vs 永久
 
 新版分四层，各司其职：
 
-| 层 | 路径 | 用途 | 生命周期 |
-|----|------|------|---------|
-| `ctx.storage.plugin` | `~/.{cli}/storage/{pluginId}.json` | 插件私有持久化 | 永久 |
-| `ctx.storage.global` | `~/.{cli}/global.json` | 全局共享（跨插件） | 永久 |
-| `ctx.storage.cache` | `~/.{cli}/cache/{pluginId}/{key}.json` | 带过期的缓存 | TTL 过期自动清除 |
-| `ctx.storage.tmp` | `/tmp/{cli}-{pid}/{pluginId}/` | 进程级临时文件 | 进程退出即弃 |
+| 层                   | 路径                                   | 用途               | 生命周期         |
+| -------------------- | -------------------------------------- | ------------------ | ---------------- |
+| `ctx.storage.plugin` | `~/.{cli}/storage/{pluginId}.json`     | 插件私有持久化     | 永久             |
+| `ctx.storage.global` | `~/.{cli}/global.json`                 | 全局共享（跨插件） | 永久             |
+| `ctx.storage.cache`  | `~/.{cli}/cache/{pluginId}/{key}.json` | 带过期的缓存       | TTL 过期自动清除 |
+| `ctx.storage.tmp`    | `/tmp/{cli}-{pid}/{pluginId}/`         | 进程级临时文件     | 进程退出即弃     |
 
 ### 2.2 用法示例
 
@@ -172,8 +175,8 @@ handler: async (params, ctx) => {
   // ─── Cache 层：带 TTL 的缓存 ───
   // 适合存：API 响应缓存、计算结果缓存
   // maxAge 单位：毫秒
-  await ctx.storage.cache.set('user_list', users, 60_000);  // 60秒过期
-  const cached = await ctx.storage.cache.get<User[]>('user_list');  // 过期返回 null
+  await ctx.storage.cache.set('user_list', users, 60_000); // 60秒过期
+  const cached = await ctx.storage.cache.get<User[]>('user_list'); // 过期返回 null
   // get 时也可覆盖 maxAge：get('key', 30_000) 表示只接受30秒内的缓存
 
   // ─── Tmp 层：进程级临时文件 ───
@@ -181,7 +184,7 @@ handler: async (params, ctx) => {
   const tmpPath = ctx.storage.tmp.path('screenshot.png');
   await ctx.storage.tmp.write('screenshot.png', buffer);
   const data = await ctx.storage.tmp.read('screenshot.png');
-  await ctx.storage.tmp.clean();  // 清理本插件所有临时文件
+  await ctx.storage.tmp.clean(); // 清理本插件所有临时文件
 
   return { data: result };
 };
@@ -222,8 +225,20 @@ export type { TipLevel, Tip } from '@dyyz1993/xcli-core';
 export { TipCollector, normalizeTip, normalizeTips, tip } from '@dyyz1993/xcli-core';
 
 // 存储相关
-export { PluginStorage, GlobalStorage, CacheStorage, TmpStorage, CompositeStorage } from '@dyyz1993/xcli-core';
-export type { PluginStore, GlobalStore, CacheStore, TmpStore, StorageContext } from '@dyyz1993/xcli-core';
+export {
+  PluginStorage,
+  GlobalStorage,
+  CacheStorage,
+  TmpStorage,
+  CompositeStorage,
+} from '@dyyz1993/xcli-core';
+export type {
+  PluginStore,
+  GlobalStore,
+  CacheStore,
+  TmpStore,
+  StorageContext,
+} from '@dyyz1993/xcli-core';
 
 // Session 相关
 export { SessionManager, FileSessionPersistence } from '@dyyz1993/xcli-core';
@@ -258,6 +273,7 @@ npm test
 ### v0.15.0
 
 #### Added
+
 - **分层存储** — `ctx.storage` 扩展为四层：plugin/global/cache/tmp
 - `GlobalStorage` — 全局共享存储（`~/.{cli}/global.json`）
 - `CacheStorage` — 带 TTL 过期的缓存（`~/.{cli}/cache/{pluginId}/`）
@@ -267,12 +283,14 @@ npm test
 - `PluginStore` / `GlobalStore` / `CacheStore` / `TmpStore` — 分层存储接口
 
 #### Changed
+
 - `StorageContext` 接口扩展：新增 `plugin` / `global` / `cache` / `tmp` 属性
 - `CoreHost` 接口新增 `configDir` 字段
 
 ### v0.14.0
 
 #### Added
+
 - `TipCollector` — 结构化 Tips 系统，支持 level (info/warn/error) 和 label
 - `ctx.tips` — CommandContext 注入 TipCollector，插件执行过程中随时推送
 - `SessionManager<TMeta>` — 泛型模板基类
@@ -281,10 +299,12 @@ npm test
 - `SessionLifecycle<TMeta>` — 生命周期钩子接口
 
 #### Changed
+
 - `CommandResult.tips` 从 `string[]` 升级为 `Tip[]`
 - `SessionManagerContract` 所有方法统一为 async
 - Tips 输出按 level 显示不同 icon
 - `generateTips()` 返回 `Tip[]`
 
 #### Removed
+
 - 显式 `session open` 命令（改为 `--session` 隐式自动创建）

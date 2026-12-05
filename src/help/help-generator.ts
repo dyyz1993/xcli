@@ -84,8 +84,7 @@ export class HelpGenerator {
               ? '(optional)'
               : '(required)';
           const defaultValueFn = (fieldDef as Record<string, unknown> | undefined)?.defaultValue as
-            | (() => unknown)
-            | undefined;
+            (() => unknown) | undefined;
           const defaultVal = defaultValueFn ? `[default: ${JSON.stringify(defaultValueFn())}]` : '';
 
           lines.push(`  --${key} ${type} ${required} ${defaultVal}`.replace(/\s+/g, ' ').trim());
@@ -144,8 +143,7 @@ export class HelpGenerator {
 
     // shape on _def (some wrappers expose it here)
     shape = (s._def as Record<string, unknown> | undefined)?.shape as
-      | Record<string, unknown>
-      | undefined;
+      Record<string, unknown> | undefined;
     if (shape) return shape;
 
     // Unwrap ZodDefault / ZodOptional / ZodNullable
