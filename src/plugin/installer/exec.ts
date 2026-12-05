@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 
 export interface ExecResult {
   stdout: string;
@@ -25,6 +26,8 @@ export class ProcessError extends Error {
   readonly exitCode: number | null;
   readonly stderr: string;
   readonly timedOut: boolean;
+  /** why it failed, on its own: the trimmed stderr, or a line saying what is missing */
+  readonly detail: string;
 
   constructor(init: {
     file: string;
@@ -32,6 +35,8 @@ export class ProcessError extends Error {
     exitCode: number | null;
     stderr: string;
     timedOut: boolean;
+    /** defaults to `message` */
+    detail?: string;
     message: string;
   }) {
     super(init.message);
@@ -41,18 +46,21 @@ export class ProcessError extends Error {
     this.exitCode = init.exitCode;
     this.stderr = init.stderr;
     this.timedOut = init.timedOut;
+    this.detail = init.detail ?? init.message;
   }
 }
 
 /**
  * Run a program with an argument array, never through a shell.
  *
- * On failure rejects with a `ProcessError`. The message is
- * `<file> <first arg> failed: <detail>`, where `detail` is the trimmed stderr
- * or, when stderr is empty, the underlying error's message. A program that
- * cannot be found says so. A timeout appends
- * ` (timed out after <timeoutMs>ms)` and sets `timedOut`; exceeding
- * `maxBuffer` is reported as that, not as a timeout.
+ * On failure rejects with a `ProcessError` whose `detail` says why: the
+ * trimmed stderr, or — when stderr is empty — what is missing. A program that
+ * cannot be found says so, and so does a working directory that does not
+ * exist (Node reports both as the same ENOENT). A timeout is flagged with
+ * `timedOut`; exceeding `maxBuffer` is reported as that, not as a timeout.
+ *
+ * The message is `<file> <first arg> failed: <detail>`, with
+ * ` (timed out after <timeoutMs>ms)` appended for a timeout.
  */
 export function execFileText(
   file: string,
@@ -89,7 +97,9 @@ export function execFileText(
         const timedOut = !outputLimitHit && error.killed === true && error.signal === 'SIGTERM';
         const detail =
           code === 'ENOENT'
-            ? `${file} is not installed or not on PATH`
+            ? options.cwd && !existsSync(options.cwd)
+              ? `the working directory does not exist: ${options.cwd}`
+              : `${file} is not installed or not on PATH`
             : outputLimitHit && !stderr.trim()
               ? `output exceeded ${maxBuffer} bytes`
               : stderr.trim() || error.message;
@@ -101,6 +111,7 @@ export function execFileText(
             exitCode,
             stderr,
             timedOut,
+            detail,
             message: `${file} ${args[0] ?? ''} failed: ${detail}${suffix}`,
           })
         );
@@ -138,4 +149,13 @@ export function validateGitUrl(url: string): boolean {
 /** Human-readable list of the accepted remote forms, for error messages. */
 export function describeGitUrlForms(): string {
   return 'https://, git://, git+https://, git+ssh://, ssh://, git@host:path';
+}
+
+/**
+ * The URL as it may be shown: without a `user:password@` part. A remote or a
+ * registry URL often carries a token; error messages, prompts and the
+ * manifest are no place for it.
+ */
+export function redactUrl(value: string): string {
+  return value.replace(/\/\/[^/\s@]+@/g, '//');
 }

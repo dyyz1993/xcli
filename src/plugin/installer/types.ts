@@ -81,12 +81,21 @@ export interface IndexSource {
   name: string;
 }
 
-/** A source kind a product registered itself; `type` is the kind. */
+/**
+ * A source kind a product registered itself; `type` is the kind.
+ *
+ * Its other fields are whatever that product's kind declares, so they are
+ * typed loosely here — loosely enough that `source.type === 'git'` still
+ * narrows a `PluginSource` to `GitSource` with usable fields rather than to
+ * `unknown`. The handler for a custom kind declares the kind's real shape
+ * itself and gets it typed (see `SourceRegistry.register`).
+ */
 export interface CustomSource {
   type: string;
   /** for a shorthand `kind:rest` string, `rest` */
   value?: string;
-  [key: string]: unknown;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a product's own fields, of any type
+  [key: string]: any;
 }
 
 export type PluginSource =
@@ -97,7 +106,10 @@ export type BuiltinSourceType = 'git' | 'npm' | 'local' | 'url' | 'index';
 /** A source kind: one of the built-in ones, or one a product registered. */
 export type PluginSourceType = BuiltinSourceType | (string & Record<never, never>);
 
-export type PluginSourceOf<K extends PluginSourceType> = Extract<PluginSource, { type: K }>;
+/** The source shape of kind `K`: the built-in shape, or `CustomSource` for a product's kind. */
+export type PluginSourceOf<K extends PluginSourceType> = K extends BuiltinSourceType
+  ? Extract<PluginSource, { type: K }>
+  : CustomSource;
 
 /** Streams an install talks on; defaults to the process streams. */
 export interface InstallIo {
@@ -124,7 +136,8 @@ export type ProgramRunner = (
  * directory; the source kind fills it with the plugin's files, and nothing
  * else. Verification, the access gate, moving the directory into place and
  * the manifest are not its business — the installer does them for every kind
- * alike.
+ * alike. When a kind throws, whatever it put into `stagingDir` is the
+ * installer's to discard: a kind may simply throw.
  */
 export interface AcquireContext {
   stagingDir: string;
@@ -153,6 +166,16 @@ export interface AcquireResult {
 /** A source kind. `void` is accepted when there is nothing to report. */
 export type SourceAcquirer<S extends PluginSource = PluginSource> = (
   source: S,
+  context: AcquireContext
+) => Promise<AcquireResult | void>;
+
+/**
+ * A source kind whatever plugin shape it takes — the type a registry stores.
+ * A kind declares the shape it is given (`SourceAcquirer<GistSource>`); the
+ * registry hands each kind only sources of its own `type`.
+ */
+export type AnySourceAcquirer = (
+  source: never,
   context: AcquireContext
 ) => Promise<AcquireResult | void>;
 

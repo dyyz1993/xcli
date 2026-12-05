@@ -105,19 +105,22 @@ export function moveIntoPlace(stagingDir: string, targetDir: string): void {
 export const LEFTOVER_MAX_AGE_MS = 60 * 60 * 1000;
 
 /**
- * Remove staging and previous directories next to `targetDir` that have not
+ * Remove the staging and previous directories in `directory` that have not
  * been touched for `olderThanMs` — what a killed install leaves behind. Recent
  * ones are left alone: another install may be using them.
  *
- * Returns the number of directories removed.
+ * Returns the number of directories removed. A directory that does not exist
+ * holds none.
  */
-export function removeStaleLeftovers(targetDir: string, olderThanMs = LEFTOVER_MAX_AGE_MS): number {
-  const parent = dirname(targetDir);
-  if (!existsSync(parent)) return 0;
+export function removeStaleLeftovers(
+  directory: string,
+  olderThanMs: number = LEFTOVER_MAX_AGE_MS
+): number {
+  if (!existsSync(directory)) return 0;
   let removed = 0;
-  for (const entry of readdirSync(parent, { withFileTypes: true })) {
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
     if (!entry.isDirectory() || !LEFTOVER.test(entry.name)) continue;
-    const full = join(parent, entry.name);
+    const full = join(directory, entry.name);
     const age = Date.now() - statSync(full).mtimeMs;
     if (age < olderThanMs) continue;
     rmSync(full, { recursive: true, force: true });

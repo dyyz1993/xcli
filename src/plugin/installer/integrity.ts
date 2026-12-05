@@ -54,6 +54,17 @@ function bareHexAlgo(token: string): string | undefined {
 }
 
 /**
+ * An integrity value as it may be shown in a message: its algorithm and the
+ * first characters of its digest — not all of it, and never a bare secret.
+ */
+export function describeIntegrity(integrity: string): string {
+  const token = integrity.trim().split(/\s+/)[0] ?? '';
+  const dash = token.indexOf('-');
+  const algo = dash === -1 ? 'hex digest' : token.slice(0, dash);
+  return `${algo} ${token.slice(0, 16)}…`;
+}
+
+/**
  * Check `data` against an integrity value.
  *
  * Accepts any number of space-separated alternatives and returns true when at

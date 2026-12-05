@@ -5,6 +5,7 @@ import {
   execFileText,
   validateGitUrl,
   describeGitUrlForms,
+  redactUrl,
   ProcessError,
 } from '../../../src/plugin/installer/exec.js';
 
@@ -77,6 +78,36 @@ describe('execFileText', () => {
       `${missing} --version failed: ${missing} is not installed or not on PATH`
     );
     expect(error.exitCode).toBeNull();
+  });
+
+  it('tells a working directory that does not exist from a program that is not installed', async () => {
+    // Node reports both as "spawn <file> ENOENT"; only the directory can be checked.
+    const missingCwd = (await execFileText(NODE, ['-e', '0'], {
+      cwd: join(tmpdir(), 'xcli-no-such-directory-xyz'),
+    }).catch((e: unknown) => e as ProcessError)) as ProcessError;
+
+    expect(missingCwd.detail).toBe(
+      `the working directory does not exist: ${join(tmpdir(), 'xcli-no-such-directory-xyz')}`
+    );
+    expect(missingCwd.message).not.toContain('not on PATH');
+    expect(missingCwd.detail).not.toContain('(timed out');
+  });
+
+  it('carries the reason on its own, without the command and the timeout suffix', async () => {
+    const exited = (await execFileText(NODE, [
+      '-e',
+      'console.error("fatal: nope"); process.exit(1)',
+    ]).catch((e: unknown) => e as ProcessError)) as ProcessError;
+    const slow = (await execFileText(NODE, ['-e', 'setTimeout(() => {}, 5000)'], {
+      timeoutMs: 150,
+    }).catch((e: unknown) => e as ProcessError)) as ProcessError;
+
+    expect(exited.detail).toBe('fatal: nope');
+    expect(slow.detail).toBe(
+      slow.message
+        .replace(' (timed out after 150ms)', '')
+        .slice(slow.message.indexOf('failed: ') + 8)
+    );
   });
 
   it('passes arguments through without a shell', async () => {
@@ -166,5 +197,23 @@ describe('describeGitUrlForms', () => {
     expect(describeGitUrlForms()).toBe(
       'https://, git://, git+https://, git+ssh://, ssh://, git@host:path'
     );
+  });
+});
+
+describe('redactUrl', () => {
+  it('removes user and password, keeps everything else', () => {
+    expect(redactUrl('https://user:token@github.com/acme/plugins.git')).toBe(
+      'https://github.com/acme/plugins.git'
+    );
+    expect(redactUrl('https://token@registry.example.com/@acme/foo')).toBe(
+      'https://registry.example.com/@acme/foo'
+    );
+    expect(redactUrl('ssh://git@github.com/acme/plugins.git')).toBe(
+      'ssh://github.com/acme/plugins.git'
+    );
+    expect(redactUrl('https://github.com/acme/plugins.git')).toBe(
+      'https://github.com/acme/plugins.git'
+    );
+    expect(redactUrl('git@github.com:acme/plugins.git')).toBe('git@github.com:acme/plugins.git');
   });
 });

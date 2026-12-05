@@ -168,7 +168,6 @@ describe('removeStaleLeftovers', () => {
   }
 
   it('removes staging and previous directories that have not been touched for an hour', () => {
-    const target = join(tempDir, 'plugins', 'baidu');
     for (const name of ['.baidu.staging-0a0b0c', '.other.previous-0d0e0f']) {
       mkdirSync(join(tempDir, 'plugins', name), { recursive: true });
     }
@@ -179,32 +178,30 @@ describe('removeStaleLeftovers', () => {
       utimesSync(full, twoHoursAgo, twoHoursAgo);
     }
 
-    expect(removeStaleLeftovers(target, 60 * 60 * 1000)).toBe(2);
+    expect(removeStaleLeftovers(join(tempDir, 'plugins'), 60 * 60 * 1000)).toBe(2);
     expect(existsSync(join(tempDir, 'plugins'))).toBe(true);
     expect(leftovers(join(tempDir, 'plugins'))).toEqual([]);
   });
 
   it('leaves recent ones alone — another install may be using them', () => {
-    const target = join(tempDir, 'plugins', 'baidu');
     mkdirSync(join(tempDir, 'plugins', '.baidu.staging-0a0b0c'), { recursive: true });
 
-    expect(removeStaleLeftovers(target, 60 * 60 * 1000)).toBe(0);
+    expect(removeStaleLeftovers(join(tempDir, 'plugins'), 60 * 60 * 1000)).toBe(0);
     expect(leftovers(join(tempDir, 'plugins'))).toEqual(['.baidu.staging-0a0b0c']);
   });
 
   it('touches nothing that is not a staging or previous directory', () => {
-    const target = join(tempDir, 'plugins', 'baidu');
     writeFile(join(tempDir, 'plugins', 'baidu', 'index.js'), 'x');
     writeFile(join(tempDir, 'plugins', '.installed-plugins.json'), '{}');
     const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
     utimesSync(join(tempDir, 'plugins', 'baidu'), old, old);
 
-    expect(removeStaleLeftovers(target, 0)).toBe(0);
+    expect(removeStaleLeftovers(join(tempDir, 'plugins'), 0)).toBe(0);
     expect(leftovers(join(tempDir, 'plugins'))).toEqual(['.installed-plugins.json', 'baidu']);
   });
 
-  it('is a no-op when the plugins directory does not exist yet', () => {
-    expect(removeStaleLeftovers(join(tempDir, 'nowhere', 'baidu'))).toBe(0);
+  it('is a no-op when the directory does not exist yet', () => {
+    expect(removeStaleLeftovers(join(tempDir, 'nowhere'))).toBe(0);
     expect(existsSync(join(tempDir, 'nowhere'))).toBe(false);
   });
 });
