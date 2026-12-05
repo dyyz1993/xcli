@@ -23,8 +23,9 @@ describe('no product defaults in src/', () => {
     const offenders = listTsFiles(SRC_DIR).filter((file) =>
       readFileSync(file, 'utf-8').includes('.xcli')
     );
-    expect(offenders, `These files hardcode the ".xcli" directory:\n${offenders.join('\n')}`).toEqual(
-      []
-    );
+    expect(
+      offenders,
+      `These files hardcode the ".xcli" directory:\n${offenders.join('\n')}`
+    ).toEqual([]);
   });
 });

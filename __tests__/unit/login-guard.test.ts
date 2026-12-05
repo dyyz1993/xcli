@@ -165,7 +165,11 @@ describe('Login guard - requiresLogin triggers login', () => {
 
 describe('Login guard - login hint has no hard-coded CLI name', () => {
   it('should name the host CLI when one is given', async () => {
-    const site = new SiteInstanceImpl({ name: 'mysite', requiresLogin: true }, mockStorage(), 'mycli');
+    const site = new SiteInstanceImpl(
+      { name: 'mysite', requiresLogin: true },
+      mockStorage(),
+      'mycli'
+    );
     await expect(site.requireLogin()).rejects.toThrow('mycli mysite login');
   });
 

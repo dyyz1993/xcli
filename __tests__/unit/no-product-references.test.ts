@@ -16,7 +16,15 @@ const NEEDLE = ['x', 'browser'].join('').toLowerCase();
 const ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 
 /** Directories are walked recursively; every other path is a single file. */
-const SCAN = ['src', '__tests__', 'docs', '.github', 'README.md', 'CHANGELOG.md', 'MIGRATION-v0.15.md'];
+const SCAN = [
+  'src',
+  '__tests__',
+  'docs',
+  '.github',
+  'README.md',
+  'CHANGELOG.md',
+  'MIGRATION-v0.15.md',
+];
 
 function listFiles(path: string): string[] {
   if (!statSync(path).isDirectory()) return [path];
