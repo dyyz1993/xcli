@@ -13,7 +13,9 @@ import {
   findIndexEntry,
   formatPluginIndex,
   loadPluginIndex,
+  loadPluginIndexDocument,
   normalizePluginIndex,
+  readPluginIndex,
   searchPluginIndex,
 } from '../../../src/plugin/installer/plugin-index.js';
 import type { PluginIndexEntry } from '../../../src/plugin/installer/types.js';
@@ -25,196 +27,151 @@ vi.mock('node:os', async (importOriginal) => {
   return { ...actual, homedir: vi.fn(actual.homedir) };
 });
 
-const GIT_ENTRY = { name: 'zeta', repo: 'https://github.com/acme/zeta', ref: 'v1.0.0' };
+const REPO = 'https://git.example.com/acme/plugins';
+const HEAD = '3f6a1c9e2b7d4058a1c6e9f0b2d4357a8c9e0f12';
+const OTHER = 'a'.repeat(40);
+const UPDATED = '2026-12-05T08:00:00Z';
 
-const ENTRIES: PluginIndexEntry[] = [
+/** One entry as an index writes it, with anything put over it. */
+const listed = (extra: Record<string, unknown> = {}): Record<string, unknown> => ({
+  name: 'github',
+  version: '1.2.0',
+  repo: REPO,
+  path: 'plugins/github',
+  ref: 'v1.2.0',
+  ...extra,
+});
+
+/** The object form, as an index publishes it. */
+function v1(...plugins: Record<string, unknown>[]): RawIndex {
+  return { version: 1, updated: UPDATED, plugins };
+}
+
+interface RawIndex {
+  version: number;
+  updated: string;
+  plugins: Record<string, unknown>[];
+}
+
+/** The listing the entry above is read into. */
+const readListed = (): PluginIndexEntry[] => [
   {
-    name: 'zeta',
+    name: 'github',
     version: '1.2.0',
-    description: 'Sitemap generator',
-    source: { type: 'git', url: 'https://github.com/acme/zeta' },
+    source: { type: 'git', url: REPO, subdir: 'plugins/github', ref: 'v1.2.0' },
   },
-  { name: 'alpha', description: 'Alpha plugin', source: { type: 'npm', spec: 'alpha' } },
-  {
-    name: 'Beta',
-    description: 'Captures SCREENSHOTS',
-    source: { type: 'url', url: 'https://example.com/beta.tgz' },
-  },
-  { name: 'gamma', source: { type: 'npm', spec: '@acme/gamma' } },
 ];
 
-describe('normalizePluginIndex', () => {
-  it('accepts an array and an object with a plugins array', () => {
-    const direct = normalizePluginIndex([GIT_ENTRY]);
-    const wrapped = normalizePluginIndex({ plugins: [GIT_ENTRY] });
-    expect(direct).toEqual(wrapped);
-    expect(direct).toEqual([
-      { name: 'zeta', source: { type: 'git', url: GIT_ENTRY.repo, ref: 'v1.0.0' } },
-    ]);
+const at = (repo: string, subdir?: string): PluginIndexEntry['source'] => ({
+  type: 'git',
+  url: `https://github.com/acme/${repo}`,
+  ...(subdir ? { subdir } : {}),
+  ref: 'v1.0.0',
+});
+
+// Hand-made entries: find, search and format take them as they are.
+const ENTRIES: PluginIndexEntry[] = [
+  { name: 'zeta', version: '1.2.0', description: 'Sitemap generator', source: at('zeta') },
+  { name: 'alpha', version: '1.0.0', description: 'Alpha plugin', source: at('alpha') },
+  {
+    name: 'Beta',
+    version: '0.9.0',
+    description: 'Captures SCREENSHOTS',
+    source: at('beta', 'packages/beta'),
+  },
+  { name: 'gamma', version: '2.3.4', source: at('gamma') },
+];
+
+const refusal = (input: unknown): string => {
+  try {
+    normalizePluginIndex(input);
+  } catch (error) {
+    return (error as Error).message;
+  }
+  throw new Error('the index was accepted');
+};
+
+const MISSING_VERSION =
+  'Plugin index does not say which format it is: an object has "version": 1, "updated" and ' +
+  '"plugins"; a bare array is read as format 1. The index is refused rather than guessed at.';
+const notAnIsoTime = (value: unknown): string =>
+  `Plugin index: "updated" must be an ISO 8601 time string such as ${UPDATED}, got ${JSON.stringify(value)}`;
+
+describe('readPluginIndex', () => {
+  it('reads the object form: the format, when the index last changed, and the plugins', () => {
+    expect(readPluginIndex(v1(listed()))).toEqual({
+      version: 1,
+      updated: UPDATED,
+      plugins: readListed(),
+    });
   });
 
-  it('accepts an empty index', () => {
-    expect(normalizePluginIndex([])).toEqual([]);
-    expect(normalizePluginIndex({ plugins: [] })).toEqual([]);
+  it('a bare array is format 1 without the two fields the object has', () => {
+    const document = readPluginIndex([listed()]);
+
+    expect(document.version).toBe(1);
+    expect('updated' in document).toBe(false);
+    expect(document.plugins).toEqual(readListed());
   });
 
-  it.each(['npm', 'package', 'packageName'])('reads an npm source from "%s"', (alias) => {
-    expect(normalizePluginIndex([{ name: 'foo', [alias]: '@acme/foo@^1' }])).toEqual([
-      { name: 'foo', source: { type: 'npm', spec: '@acme/foo@^1' } },
-    ]);
+  it('an empty index is fine', () => {
+    expect(readPluginIndex([]).plugins).toEqual([]);
+    expect(readPluginIndex(v1()).plugins).toEqual([]);
   });
 
-  it('carries registry to the npm source', () => {
-    expect(
-      normalizePluginIndex([{ name: 'foo', npm: 'foo', registry: 'https://registry.example.com/' }])
-    ).toEqual([
-      {
-        name: 'foo',
-        source: { type: 'npm', spec: 'foo', registry: 'https://registry.example.com/' },
-      },
-    ]);
+  it('ignores what it does not know at the top', () => {
+    const document = readPluginIndex({ $schema: 'x', notes: 'hi', ...v1(listed()) });
+
+    expect(Object.keys(document).sort()).toEqual(['plugins', 'updated', 'version']);
+    expect(document.plugins).toEqual(readListed());
   });
 
-  it.each(['repo', 'git', 'repository', 'gitUrl'])('reads a git url from "%s"', (alias) => {
-    expect(normalizePluginIndex([{ name: 'foo', [alias]: 'git@github.com:acme/foo.git' }])).toEqual(
-      [{ name: 'foo', source: { type: 'git', url: 'git@github.com:acme/foo.git' } }]
+  it('an object says which format it is', () => {
+    expect(refusal({ updated: UPDATED, plugins: [listed()] })).toBe(MISSING_VERSION);
+    expect(refusal({ plugins: [listed()] })).toBe(MISSING_VERSION);
+    expect(refusal({ ...v1(listed()), version: null })).toBe(MISSING_VERSION);
+  });
+
+  it.each([[2], ['1'], [1.5], [true]])('refuses the whole index for version %j', (version) => {
+    expect(refusal({ ...v1(listed()), version })).toMatch(
+      /^Plugin index says version .*; this installer reads version 1\. The index is refused rather than guessed at\.$/
     );
   });
 
-  it.each([
-    ['path', 'packages/foo'],
-    ['subdir', 'packages/foo'],
-    ['directory', 'packages/foo'],
-  ])('reads a git subdir from "%s"', (alias, value) => {
-    expect(normalizePluginIndex([{ name: 'foo', repo: 'r', [alias]: value }])[0].source).toEqual({
-      type: 'git',
-      url: 'r',
-      subdir: value,
-    });
-  });
+  it('an object says when it last changed, as an ISO 8601 time', () => {
+    const object = { version: 1, plugins: [listed()] };
 
-  it.each([
-    ['ref', 'v2'],
-    ['branch', 'v2'],
-    ['tag', 'v2'],
-  ])('reads a git ref from "%s"', (alias, value) => {
-    expect(normalizePluginIndex([{ name: 'foo', repo: 'r', [alias]: value }])[0].source).toEqual({
-      type: 'git',
-      url: 'r',
-      ref: value,
-    });
-  });
-
-  it.each(['url', 'tarball'])('reads a url source from "%s"', (alias) => {
-    expect(
-      normalizePluginIndex([
-        { name: 'foo', [alias]: 'https://example.com/foo.tgz', integrity: 'sha256-abc' },
-      ])
-    ).toEqual([
-      {
-        name: 'foo',
-        source: { type: 'url', url: 'https://example.com/foo.tgz', integrity: 'sha256-abc' },
-      },
-    ]);
-  });
-
-  it('uses the first alias in alias order and ignores the rest', () => {
-    const [npmEntry] = normalizePluginIndex([
-      { name: 'foo', packageName: 'last', npm: 'first', package: 'middle' },
-    ]);
-    expect(npmEntry.source).toEqual({ type: 'npm', spec: 'first' });
-
-    const [gitEntry] = normalizePluginIndex([
-      {
-        name: 'foo',
-        repository: 'last',
-        repo: 'first',
-        git: 'middle',
-        path: 'p',
-        directory: 'd',
-        tag: 't',
-        branch: 'b',
-      },
-    ]);
-    expect(gitEntry.source).toEqual({ type: 'git', url: 'first', subdir: 'p', ref: 'b' });
-
-    const [urlEntry] = normalizePluginIndex([{ name: 'foo', tarball: 'last', url: 'first' }]);
-    expect(urlEntry.source).toEqual({ type: 'url', url: 'first' });
-  });
-
-  it('takes optional version and description', () => {
-    expect(
-      normalizePluginIndex([{ name: 'foo', npm: 'foo', version: '1.0.0', description: 'hi' }])
-    ).toEqual([
-      { name: 'foo', version: '1.0.0', description: 'hi', source: { type: 'npm', spec: 'foo' } },
-    ]);
-  });
-
-  it('takes permissions as strings only and drops other elements', () => {
-    const [entry] = normalizePluginIndex([
-      { name: 'foo', npm: 'foo', permissions: ['net', 42, null, 'fs:read', undefined, { x: 1 }] },
-    ]);
-    expect(entry.permissions).toEqual(['net', 'fs:read']);
-  });
-
-  it('leaves permissions, reviewed, version and description out when absent', () => {
-    const [entry] = normalizePluginIndex([{ name: 'foo', npm: 'foo', permissions: [1, 2] }]);
-    expect(entry).toEqual({ name: 'foo', source: { type: 'npm', spec: 'foo' } });
-    expect('permissions' in entry).toBe(false);
-    expect('reviewed' in entry).toBe(false);
-  });
-
-  it.each([false, 'true', 1, 'yes', null, undefined, {}, []])(
-    'treats reviewed === %j as not set',
-    (value) => {
-      const [entry] = normalizePluginIndex([{ name: 'foo', npm: 'foo', reviewed: value }]);
-      expect(entry.reviewed).toBeUndefined();
-      expect('reviewed' in entry).toBe(false);
+    const missing =
+      'Plugin index: "updated" is missing: the time the index last changed, as an ISO 8601 string';
+    expect(refusal(object)).toBe(missing);
+    expect(refusal({ ...object, updated: null })).toBe(missing);
+    for (const value of [42, 'yesterday', 'December 5, 2026', '2026-13-45T00:00:00Z', '']) {
+      expect(refusal({ ...object, updated: value })).toBe(notAnIsoTime(value));
     }
-  );
-
-  it('sets reviewed only for true', () => {
-    const [entry] = normalizePluginIndex([{ name: 'foo', npm: 'foo', reviewed: true }]);
-    expect(entry.reviewed).toBe(true);
-  });
-
-  it('strips the scope from the name and keeps the full package name in the source', () => {
-    const [entry] = normalizePluginIndex([
-      { name: '@acme/foo', npm: '@acme/foo@^2', permissions: ['net'] },
-    ]);
-    expect(entry.name).toBe('foo');
-    expect(entry.source).toEqual({ type: 'npm', spec: '@acme/foo@^2' });
-
-    const [gitEntry] = normalizePluginIndex([
-      { name: '@acme/bar', repo: 'https://example.com/bar.git' },
-    ]);
-    expect(gitEntry.name).toBe('bar');
-  });
-
-  it('accepts every name the package-name rule allows', () => {
-    const names = ['a', 'foo', '@scope/foo', '@s-x/foo.bar', 'a.b_c-d', 'x~y', 'a.b'];
-    expect(
-      normalizePluginIndex(names.map((name) => ({ name, npm: name }))).map((e) => e.name)
-    ).toEqual(['a', 'foo', 'foo', 'foo.bar', 'a.b_c-d', 'x~y', 'a.b']);
+    for (const value of [
+      '2026-12-05',
+      '2026-12-05T08:00Z',
+      '2026-12-05T08:00:00+08:00',
+      '2026-12-05T08:00:00.123Z',
+    ]) {
+      expect(readPluginIndex({ ...object, updated: value }).updated).toBe(value);
+    }
   });
 
   it('does not modify its input', () => {
-    const input = {
-      plugins: [
-        {
-          name: '@acme/foo',
-          package: '@acme/foo',
-          permissions: [1, 'net'],
-          reviewed: true,
-          extra: 1,
-        },
-      ],
-    };
+    const input = v1(
+      listed({ permissions: ['network'], reviewed: true, author: 'ada', commands: ['push'] })
+    );
     const copy = JSON.parse(JSON.stringify(input));
-    const entries = normalizePluginIndex(input);
+
+    const entries = readPluginIndex(input).plugins;
     expect(input).toEqual(copy);
+    // what is handed on is not the listing's own to change
     entries[0].permissions!.push('added');
-    expect(input.plugins[0]).not.toHaveProperty('permissions', expect.arrayContaining(['added']));
+    entries[0].extra!.author = 'grace';
+    expect(input).toEqual(copy);
+    // the values inside `extra` are the listing's, as they were
+    expect(entries[0].extra!.commands).toBe(input.plugins[0].commands);
   });
 
   it.each([
@@ -222,200 +179,368 @@ describe('normalizePluginIndex', () => {
     [42, 'a number'],
     ['x', 'a string'],
     [{}, 'an object without "plugins"'],
+    [{ updated: UPDATED }, 'an object without "plugins"'],
     [{ plugins: 'x' }, '"plugins" is a string'],
     [{ plugins: { a: 1 } }, '"plugins" is a object'],
     [{ plugins: null }, '"plugins" is null'],
-  ])('rejects the shape %j', (input, fragment) => {
-    expect(() => normalizePluginIndex(input)).toThrow(PluginSourceError);
-    expect(() => normalizePluginIndex(input)).toThrow(
-      /must be an array of entries or an object with a "plugins" array/
+  ])('refuses the shape %j', (input, fragment) => {
+    expect(() => readPluginIndex(input)).toThrow(PluginSourceError);
+    expect(refusal(input)).toMatch(
+      /^Plugin index must be an array of entries or an object with a "plugins" array, got /
     );
-    expect(() => normalizePluginIndex(input)).toThrow(new RegExp(fragment));
+    expect(refusal(input)).toMatch(new RegExp(fragment));
+  });
+});
+
+describe('an entry of format 1', () => {
+  it('has nothing but what the format asks for', () => {
+    expect(normalizePluginIndex(v1(listed()))).toEqual(readListed());
   });
 
-  it.each([null, 42, 'plugin', ['x'], undefined])(
-    'rejects the entry %j and says which one',
-    (raw) => {
-      let error: unknown;
-      try {
-        normalizePluginIndex([{ name: 'ok', npm: 'ok' }, raw]);
-      } catch (caught) {
-        error = caught;
-      }
-      expect(error).toBeInstanceOf(PluginSourceError);
-      expect((error as Error).message).toMatch(/^Index entry #1: expected an object/);
+  it('path "." is the repository root', () => {
+    expect(normalizePluginIndex(v1(listed({ path: '.' })))[0].source).toEqual({
+      type: 'git',
+      url: REPO,
+      ref: 'v1.2.0',
+    });
+  });
+
+  it('refuses an entry that is not an object, and says which one', () => {
+    for (const raw of [null, 42, 'plugin', ['x'], undefined]) {
+      expect(refusal(v1(listed(), raw))).toMatch(/^Index entry #1: expected an object/);
     }
-  );
+  });
+
+  it('an entry with nothing but a description is refused, as entry #1', () => {
+    expect(refusal(v1(listed(), { description: 'nothing' }))).toMatch(/^Index entry #1: "name"/);
+  });
+
+  it.each(['version', 'repo', 'path', 'ref'])('needs "%s"', (field) => {
+    const entry = listed();
+    delete entry[field];
+    expect(refusal(v1(entry))).toMatch(
+      new RegExp(`^Index entry #0 \\("github"\\): "${field}" is missing`)
+    );
+    // there, but empty, is not given either
+    for (const value of ['', '   ']) {
+      expect(refusal(v1(listed({ [field]: value })))).toMatch(
+        new RegExp(`^Index entry #0.*"${field}"`)
+      );
+    }
+    expect(refusal(v1(listed({ [field]: null })))).toMatch(
+      new RegExp(`^Index entry #0 \\("github"\\): "${field}" is missing`)
+    );
+  });
 
   it.each([
     [undefined],
-    [''],
-    ['Foo'],
-    ['@scope'],
-    ['@scope/'],
-    ['@Scope/foo'],
-    ['foo bar'],
-    ['.foo'],
-    ['../foo'],
-    ['foo/bar/baz'],
-    [42],
     [null],
-    [['foo']],
-  ])('rejects the name %j', (name) => {
-    expect(() => normalizePluginIndex([{ name, npm: 'x' }])).toThrow(/^Index entry #0: "name"/);
-  });
-
-  it('reports the name of the entry that has no source', () => {
-    expect(() => normalizePluginIndex([{ name: 'ok', npm: 'ok' }, { name: 'orphan' }])).toThrow(
-      new PluginSourceError(
-        'Index entry #1 ("orphan"): no source — give one of npm / package, repo / git / repository or url / tarball'
-      )
+    [42],
+    [''],
+    ['-github'],
+    ['github-'],
+    ['GitHub'],
+    ['github/plugin'],
+    ['@acme/github'],
+    ['github.plugin'],
+    ['a'.repeat(65)],
+  ])('refuses the name %j', (name) => {
+    expect(refusal(v1(listed({ name })))).toBe(
+      'Index entry #0: "name" must be the plugin\'s own name: lower case letters, digits and "-", ' +
+        `starting and ending with a letter or a digit, at most 64 characters, got ${JSON.stringify(name)}`
     );
   });
 
-  it('reports an entry without a source or name too', () => {
-    expect(() => normalizePluginIndex([{ description: 'nothing' }])).toThrow(/Index entry #0/);
+  it('accepts the longest name, and digits to start and to end', () => {
+    const names = ['a'.repeat(64), '7zip', 'a-b-c', 'a1'];
+    expect(
+      normalizePluginIndex(
+        v1(...names.map((name) => listed({ name, path: `plugins/${name}` })))
+      ).map((entry) => entry.name)
+    ).toEqual(names);
   });
 
   it.each([
-    ['npm', 'repo'],
-    ['package', 'url'],
-    ['git', 'tarball'],
-    ['repository', 'npm'],
-    ['gitUrl', 'url'],
-    ['tarball', 'package'],
-  ])('refuses an entry with both "%s" and "%s"', (a, b) => {
-    let error: unknown;
-    try {
-      normalizePluginIndex([{ name: 'foo', [a]: 'a', [b]: 'b' }]);
-    } catch (caught) {
-      error = caught;
+    ['/plugins/github'],
+    ['plugins//github'],
+    ['plugins/../github'],
+    ['plugins/./github'],
+    ['plugins/..github'],
+    ['plugins/github/'],
+    ['plugins\\github'],
+    ['plugins/gi\tthub'],
+  ])('refuses the path %j', (path) => {
+    expect(refusal(v1(listed({ path })))).toBe(
+      'Index entry #0 ("github"): "path" must be a path from the repository\'s root: "/" between ' +
+        `folders, no leading "/", no "." or ".." in it, got ${JSON.stringify(path)}`
+    );
+  });
+
+  it.each([
+    ['owner/repo'],
+    ['/srv/plugins'],
+    ['file:///srv/plugins'],
+    ['http://git.example.com/acme/plugins'],
+    ['git://git.example.com/acme/plugins'],
+    ['git+https://git.example.com/acme/plugins'],
+    ['git+ssh://git.example.com/acme/plugins'],
+  ])('refuses the repo %j', (repo) => {
+    expect(refusal(v1(listed({ repo })))).toBe(
+      'Index entry #0 ("github"): "repo" must be a full git address — https://host/owner/repo, ' +
+        `git@host:owner/repo or ssh://host/owner/repo — got ${JSON.stringify(repo)}`
+    );
+  });
+
+  it.each([
+    'https://git.example.com/acme/plugins',
+    'https://git.example.com/acme/plugins.git',
+    'git@git.example.com:acme/plugins',
+    'git@git.example.com:acme/plugins.git',
+    'ssh://git@git.example.com/acme/plugins',
+    'ssh://git@git.example.com/acme/plugins.git',
+  ])('accepts the repo %j', (repo) => {
+    expect(normalizePluginIndex(v1(listed({ repo })))[0].source.url).toBe(repo);
+  });
+
+  it('a ref is a tag, a branch or a commit', () => {
+    for (const ref of ['v1.2.0', 'main', HEAD, 'release/1.2']) {
+      expect(normalizePluginIndex(v1(listed({ ref })))[0].source.ref).toBe(ref);
     }
-    expect(error).toBeInstanceOf(PluginSourceError);
-    const message = (error as Error).message;
-    expect(message).toMatch(/^Index entry #0: /);
-    expect(message).toContain(`"${a}"`);
-    expect(message).toContain(`"${b}"`);
-    expect(message).toContain('different sources');
-  });
-
-  it('refuses an entry with all three sources', () => {
-    expect(() => normalizePluginIndex([{ name: 'foo', npm: 'a', repo: 'b', url: 'c' }])).toThrow(
-      /Index entry #0: "npm", "repo", "url" are 3 different sources/
-    );
-  });
-
-  it('treats a source alias whose value is null as not given', () => {
-    expect(normalizePluginIndex([{ name: 'foo', npm: 'a', repo: null }])[0].source).toEqual({
-      type: 'npm',
-      spec: 'a',
-    });
-    expect(() => normalizePluginIndex([{ name: 'foo', repo: null, url: null }])).toThrow(
-      /no source/
-    );
-  });
-
-  // fields that only qualify a git source: they need a repo next to them
-  const GIT_ONLY = new Set(['path', 'directory', 'branch', 'commit']);
-
-  it.each([
-    ['npm', ''],
-    ['npm', '   '],
-    ['npm', 42],
-    ['npm', {}],
-    ['npm', ['x']],
-    ['repo', 42],
-    ['git', false],
-    ['gitUrl', ''],
-    ['url', 42],
-    ['tarball', {}],
-    ['path', 42],
-    ['directory', ''],
-    ['branch', 42],
-    ['commit', false],
-  ])('refuses %s = %j and names the field', (field, value) => {
-    let error: unknown;
-    try {
-      // a git-only field is a modifier, so it is tested next to a repo
-      const entry = GIT_ONLY.has(field)
-        ? { name: 'foo', repo: 'r', [field]: value }
-        : { name: 'foo', [field]: value };
-      normalizePluginIndex([entry]);
-    } catch (caught) {
-      error = caught;
+    for (const ref of ['-x', 'v'.repeat(201), 42, true]) {
+      expect(refusal(v1(listed({ ref })))).toMatch(/^Index entry #0.*"ref"/);
     }
-    expect(error).toBeInstanceOf(PluginSourceError);
-    expect((error as Error).message).toBe(
-      `Index entry #0: "${field}" must be a non-empty string, got ${JSON.stringify(value)}`
+    expect(refusal(v1(listed({ ref: '--upload-pack=evil' })))).toMatch(
+      /"ref" must not start with "-"/
     );
+    expect(refusal(v1(listed({ ref: 'v'.repeat(201) })))).toMatch(/"ref" is longer than 200/);
   });
 
-  it.each([
-    ['registry', 'npm'],
-    ['integrity', 'url'],
-  ])('refuses a bad %s and names the field', (field, sourceField) => {
-    for (const value of [42, '', {}]) {
-      let error: unknown;
-      try {
-        normalizePluginIndex([{ name: 'foo', [sourceField]: 'a', [field]: value }]);
-      } catch (caught) {
-        error = caught;
-      }
-      expect(error).toBeInstanceOf(PluginSourceError);
-      expect((error as Error).message).toBe(
-        `Index entry #0: "${field}" must be a non-empty string, got ${JSON.stringify(value)}`
+  it('commit is the commit the plugin must be at — not another word for ref', () => {
+    const [entry] = normalizePluginIndex(v1(listed({ commit: HEAD })));
+
+    expect(entry.commit).toBe(HEAD);
+    expect(entry.source.ref).toBe('v1.2.0');
+    expect('commit' in normalizePluginIndex(v1(listed()))[0]).toBe(false);
+  });
+
+  it('a commit that is not a full commit id is refused', () => {
+    for (const commit of [
+      'abc',
+      HEAD.slice(0, 7),
+      HEAD.toUpperCase(),
+      `${HEAD}0`,
+      OTHER.slice(1),
+      42,
+    ]) {
+      expect(refusal(v1(listed({ commit })))).toMatch(
+        /^Index entry #0 \("github"\): "commit" must be/
       );
     }
   });
 
-  it('refuses a source string that is only whitespace', () => {
-    expect(() => normalizePluginIndex([{ name: 'foo', repo: '   ' }])).toThrow(/"repo"/);
-  });
-
-  it.each([
-    ['version', 42],
-    ['version', {}],
-    ['version', []],
-    ['version', true],
-    ['description', 42],
-    ['description', ['a']],
-    ['description', false],
-  ])('refuses %s = %j', (field, value) => {
-    let error: unknown;
-    try {
-      normalizePluginIndex([{ name: 'foo', npm: 'a', [field]: value }]);
-    } catch (caught) {
-      error = caught;
-    }
-    expect(error).toBeInstanceOf(PluginSourceError);
-    expect((error as Error).message).toBe(
-      `Index entry #0: "${field}" must be a string, got ${JSON.stringify(value)}`
+  it('format 1 lists git repositories: a package or a tarball is installed directly', () => {
+    const missing = (name: string): string =>
+      `Index entry #0 ("${name}"): "repo" is missing: the git repository the plugin is in, as a full git address`;
+    expect(refusal(v1({ name: 'tools', version: '1.0.0', npm: '@acme/tools' }))).toBe(
+      missing('tools')
     );
-  });
-
-  it('accepts an empty version and description strings', () => {
-    expect(normalizePluginIndex([{ name: 'foo', npm: 'a', version: '', description: '' }])).toEqual(
-      [{ name: 'foo', version: '', description: '', source: { type: 'npm', spec: 'a' } }]
-    );
-  });
-
-  it('ignores permissions that are not an array', () => {
-    const [entry] = normalizePluginIndex([{ name: 'foo', npm: 'a', permissions: 'net' }]);
-    expect('permissions' in entry).toBe(false);
-  });
-
-  it('does not check the format of urls, subdirs or specs', () => {
     expect(
-      normalizePluginIndex([
-        {
-          name: 'foo',
-          repo: 'not a url',
-          subdir: '../wherever',
-          ref: 'any thing',
-          npm: undefined,
-        },
-      ])[0].source
-    ).toEqual({ type: 'git', url: 'not a url', subdir: '../wherever', ref: 'any thing' });
+      refusal(v1({ name: 'tools', version: '1.0.0', url: 'https://example.com/tools.tgz' }))
+    ).toBe(missing('tools'));
+  });
+
+  it('the fields have one spelling', () => {
+    const { repo, ...withoutRepo } = listed();
+    expect(refusal(v1({ ...withoutRepo, repository: repo }))).toMatch(/"repo" is missing/);
+    const { path, ...withoutPath } = listed();
+    expect(refusal(v1({ ...withoutPath, subdir: path }))).toMatch(/"path" is missing/);
+    const { ref, ...withoutRef } = listed();
+    for (const alias of ['branch', 'tag']) {
+      expect(refusal(v1({ ...withoutRef, [alias]: ref }))).toMatch(/"ref" is missing/);
+    }
+  });
+
+  it('refuses a field of the wrong type, and names the field', () => {
+    const nonEmpty = ['version', 'commit'];
+    for (const [field, value] of [
+      ['version', 42],
+      ['version', {}],
+      ['version', []],
+      ['version', true],
+      ['commit', false],
+      ['commit', {}],
+      ['description', 42],
+      ['description', ['a']],
+      ['description', false],
+    ] as const) {
+      expect(refusal(v1(listed({ [field]: value })))).toBe(
+        `Index entry #0 ("github"): "${field}" must be a ${nonEmpty.includes(field) ? 'non-empty ' : ''}string, got ${JSON.stringify(value)}`
+      );
+    }
+  });
+
+  it('permissions are capabilities the access report knows, each once', () => {
+    expect(
+      refusal(v1(listed({ permissions: ['network', 'telepathy', 'cookies', 'network'] })))
+    ).toMatch(
+      new RegExp(
+        `^Index entry #0 \\("github"\\): "permissions" has "telepathy"; the access report knows: ${[...CAPABILITY_IDS].join(', ')}\\.$`
+      )
+    );
+    expect(refusal(v1(listed({ permissions: ['network', 'network'] })))).toBe(
+      'Index entry #0 ("github"): "permissions" names "network" twice'
+    );
+  });
+
+  it('permissions are a list of those words, or nothing', () => {
+    expect(refusal(v1(listed({ permissions: 'network' })))).toBe(
+      'Index entry #0 ("github"): "permissions" must be a list of capability words, got "network"'
+    );
+    for (const permissions of [['network', 42], ['network', null], [['cookies']]]) {
+      expect(refusal(v1(listed({ permissions })))).toMatch(
+        /^Index entry #0 \("github"\): "permissions" has .*; the access report knows: /
+      );
+    }
+    for (const permissions of [[], null]) {
+      expect('permissions' in normalizePluginIndex(v1(listed({ permissions })))[0]).toBe(false);
+    }
+    expect(
+      normalizePluginIndex(v1(listed({ permissions: ['network', 'cookies'] })))[0].permissions
+    ).toEqual(['network', 'cookies']);
+  });
+
+  it('reviewed is true, or not said', () => {
+    expect(normalizePluginIndex(v1(listed({ reviewed: true })))[0].reviewed).toBe(true);
+    for (const value of [false, null]) {
+      expect('reviewed' in normalizePluginIndex(v1(listed({ reviewed: value })))[0]).toBe(false);
+    }
+    for (const value of ['yes', 'true', 1, {}]) {
+      expect(refusal(v1(listed({ reviewed: value })))).toBe(
+        `Index entry #0 ("github"): "reviewed" must be true or false, got ${JSON.stringify(value)}`
+      );
+    }
+  });
+
+  it('homepage and site are http or https addresses', () => {
+    for (const field of ['homepage', 'site']) {
+      for (const value of [
+        'github.com/acme/plugins',
+        'ftp://example.com',
+        'javascript:alert(1)',
+        42,
+      ]) {
+        expect(refusal(v1(listed({ [field]: value })))).toBe(
+          `Index entry #0 ("github"): "${field}" must be an http:// or https:// address, got ${JSON.stringify(value)}`
+        );
+      }
+      for (const value of [
+        'https://github.com/acme/plugins/tree/main/plugins/github',
+        'http://example.com',
+      ]) {
+        expect(normalizePluginIndex(v1(listed({ [field]: value })))[0].extra?.[field]).toBe(value);
+      }
+      // not said at all, and said as null: nothing is checked, and the null is the product's to see
+      expect(normalizePluginIndex(v1(listed()))[0].extra).toBeUndefined();
+      expect(normalizePluginIndex(v1(listed({ [field]: null })))[0].extra).toEqual({
+        [field]: null,
+      });
+    }
+  });
+
+  it('deprecated needs a message, and replacedBy another name of the index', () => {
+    expect(refusal(v1(listed({ deprecated: true })))).toMatch(
+      /^Index entry #0 \("github"\): "deprecated" must be an object/
+    );
+    expect(refusal(v1(listed({ deprecated: { replacedBy: 'hub' } })))).toMatch(
+      /^Index entry #0 \("github"\): "deprecated.message" must be/
+    );
+    expect(refusal(v1(listed({ deprecated: { message: 'x', replacedBy: 'hub' } })))).toMatch(
+      /"github" is deprecated in favour of "hub", which the index does not list/
+    );
+    expect(refusal(v1(listed({ deprecated: { message: 'x', replacedBy: 'github' } })))).toMatch(
+      /in favour of itself/
+    );
+  });
+
+  it('a deprecated entry says so, in the listing and to a search', () => {
+    const entries = normalizePluginIndex(
+      v1(
+        listed({ deprecated: { message: 'Renamed', replacedBy: 'hub' } }),
+        listed({ name: 'hub', path: 'plugins/hub', deprecated: { message: 'Gone' } })
+      )
+    );
+
+    expect(entries[0].deprecated).toEqual({ message: 'Renamed', replacedBy: 'hub' });
+    expect(formatPluginIndex(entries)).toContain('github@1.2.0  deprecated: Renamed (use "hub")');
+    expect(formatPluginIndex(entries)).toContain('hub@1.2.0  deprecated: Gone');
+  });
+
+  it('the fields this framework does not read are kept for the product', () => {
+    const product = {
+      author: 'ada',
+      license: 'MIT',
+      homepage: 'https://github.com/acme/plugins',
+      site: 'https://github.com',
+      commands: ['push', 'draft'],
+      keywords: ['git', 'commits'],
+      requiresLogin: true,
+      dependencies: ['@acme/plugin-kit'],
+      minProduct: '1.44.0',
+    };
+    const [entry] = normalizePluginIndex(v1(listed(product)));
+
+    expect(entry.extra).toEqual(product);
+    expect(normalizePluginIndex(v1(listed()))[0].extra).toBeUndefined();
+  });
+});
+
+describe('across the index', () => {
+  it('a bad entry refuses the whole index, and is named by number and field', () => {
+    expect(
+      refusal(v1(listed(), listed({ name: 'hub', path: 'plugins/hub', ref: '--upload-pack=evil' })))
+    ).toMatch(/^Index entry #1 \("hub"\): "ref" must not start with "-"/);
+  });
+
+  it('a name twice is refused, and so is one directory for two names', () => {
+    expect(refusal(v1(listed(), listed({ path: 'plugins/github-2' })))).toBe(
+      'Index entries #0 and #1 are both named "github".'
+    );
+    expect(refusal(v1(listed(), listed({ name: 'hub', ref: 'main' })))).toMatch(
+      /#0 and #1 both point at .*acme\/plugins at plugins\/github, as "github" and "hub"\.$/
+    );
+  });
+
+  it('a directory is one directory however its repository is spelled', () => {
+    const spellings = [
+      'https://git.example.com/acme/plugins.git',
+      'git@git.example.com:acme/plugins',
+      'git@git.example.com:acme/plugins.git',
+      'ssh://git@git.example.com/acme/plugins',
+      'HTTPS://GIT.EXAMPLE.COM/acme/plugins',
+    ];
+    for (const repo of spellings) {
+      expect(refusal(v1(listed(), listed({ name: 'hub', repo })))).toMatch(
+        /#0 and #1 both point at .*acme\/plugins at plugins\/github/
+      );
+    }
+    // another directory of the same repository, and the same path in another one
+    expect(
+      normalizePluginIndex(
+        v1(listed(), listed({ name: 'hub', repo: spellings[0], path: 'plugins/hub' }))
+      )
+    ).toHaveLength(2);
+    expect(
+      normalizePluginIndex(
+        v1(listed(), listed({ name: 'hub', repo: 'https://git.example.com/other/plugins' }))
+      )
+    ).toHaveLength(2);
+  });
+
+  it('a bare array is held to the same rules', () => {
+    expect(refusal([{ name: 'github', repo: REPO, ref: 'v1.2.0' }])).toMatch(
+      /^Index entry #0 \("github"\): "version" is missing/
+    );
+    expect(refusal([listed(), listed()])).toBe('Index entries #0 and #1 are both named "github".');
   });
 });
 
@@ -436,28 +561,29 @@ describe('loadPluginIndex', () => {
     return file;
   }
 
-  it('reads a file holding a JSON array', async () => {
-    const file = writeFile('array.json', JSON.stringify([GIT_ENTRY]));
-    expect(await loadPluginIndex(file)).toEqual([
-      { name: 'zeta', source: { type: 'git', url: GIT_ENTRY.repo, ref: 'v1.0.0' } },
-    ]);
+  // the same plugin as above, under a name of its own, in a file that holds an array
+  const zeta = (): Record<string, unknown> => ({ ...listed(), name: 'zeta', version: '1.0.0' });
+  const readZeta = (): PluginIndexEntry[] => [
+    {
+      name: 'zeta',
+      version: '1.0.0',
+      source: { type: 'git', url: REPO, subdir: 'plugins/github', ref: 'v1.2.0' },
+    },
+  ];
+
+  it('reads a file holding the object form', async () => {
+    const file = writeFile('object.json', JSON.stringify(v1(listed())));
+    expect(await loadPluginIndex(file)).toEqual(readListed());
   });
 
-  it('reads a file holding { plugins: [...] }', async () => {
-    const file = writeFile(
-      'wrapped.json',
-      JSON.stringify({ plugins: [{ name: 'foo', npm: 'foo' }] })
-    );
-    expect(await loadPluginIndex(file)).toEqual([
-      { name: 'foo', source: { type: 'npm', spec: 'foo' } },
-    ]);
+  it('reads a file holding a bare array', async () => {
+    const file = writeFile('array.json', JSON.stringify([zeta()]));
+    expect(await loadPluginIndex(file)).toEqual(readZeta());
   });
 
   it('reads a file:// URL', async () => {
-    const file = writeFile('url.json', JSON.stringify([GIT_ENTRY]));
-    expect(await loadPluginIndex(pathToFileURL(file).href)).toEqual([
-      { name: 'zeta', source: { type: 'git', url: GIT_ENTRY.repo, ref: 'v1.0.0' } },
-    ]);
+    const file = writeFile('url.json', JSON.stringify([zeta()]));
+    expect(await loadPluginIndex(pathToFileURL(file).href)).toEqual(readZeta());
   });
 
   it('expands ~ in a path', async () => {
@@ -501,18 +627,20 @@ describe('loadPluginIndex', () => {
   });
 
   it('throws PluginSourceError for a file that is JSON but not an index', async () => {
-    const file = writeFile('shape.json', JSON.stringify({ plugins: 42 }));
-    await expect(loadPluginIndex(file)).rejects.toBeInstanceOf(PluginSourceError);
+    const notAnIndex = writeFile('shape.json', JSON.stringify({ plugins: 42 }));
+    await expect(loadPluginIndex(notAnIndex)).rejects.toBeInstanceOf(PluginSourceError);
+    const undeclared = writeFile('undeclared.json', JSON.stringify({ plugins: [listed()] }));
+    await expect(loadPluginIndex(undeclared)).rejects.toBeInstanceOf(PluginSourceError);
+    const bad = writeFile('bad.json', JSON.stringify(v1(listed({ ref: '-x' }))));
+    await expect(loadPluginIndex(bad)).rejects.toBeInstanceOf(PluginSourceError);
   });
 
-  it('normalizes an array or an object given directly', async () => {
-    expect(await loadPluginIndex([GIT_ENTRY])).toHaveLength(1);
-    expect(await loadPluginIndex({ plugins: [{ name: 'foo', npm: 'foo' }] })).toEqual([
-      { name: 'foo', source: { type: 'npm', spec: 'foo' } },
-    ]);
+  it('reads an object or an array given directly', async () => {
+    expect(await loadPluginIndex([listed()])).toEqual(readListed());
+    expect(await loadPluginIndex(v1(listed()))).toEqual(readListed());
   });
 
-  it('throws PluginSourceError for 42, an empty string, null and a bad object', async () => {
+  it('throws PluginSourceError for 42, an empty string and null', async () => {
     for (const input of [42, null, '']) {
       await expect(loadPluginIndex(input as 42)).rejects.toBeInstanceOf(PluginSourceError);
     }
@@ -521,23 +649,18 @@ describe('loadPluginIndex', () => {
   describe('over http', () => {
     let server: http.Server;
     let base: string;
-    const requests: string[] = [];
 
     beforeAll(async () => {
       server = http.createServer((req, res) => {
-        requests.push(String(req.url));
         if (req.url === '/index.json') {
           res.writeHead(200, { 'content-type': 'application/json' });
-          res.end(JSON.stringify({ plugins: [{ name: 'foo', package: '@acme/foo' }] }));
+          res.end(JSON.stringify(v1(listed())));
         } else if (req.url === '/array.json') {
           res.writeHead(200);
-          res.end(JSON.stringify([GIT_ENTRY]));
+          res.end(JSON.stringify([zeta()]));
         } else if (req.url === '/broken.json') {
           res.writeHead(200);
           res.end('[not json');
-        } else if (req.url === '/empty.json') {
-          res.writeHead(204);
-          res.end();
         } else if (req.url === '/slow.json') {
           setTimeout(() => {
             res.writeHead(200);
@@ -566,10 +689,8 @@ describe('loadPluginIndex', () => {
     });
 
     it('loads a listing from a 200 response', async () => {
-      expect(await loadPluginIndex(`${base}/index.json`)).toEqual([
-        { name: 'foo', source: { type: 'npm', spec: '@acme/foo' } },
-      ]);
-      expect(await loadPluginIndex(`${base}/array.json`)).toHaveLength(1);
+      expect(await loadPluginIndex(`${base}/index.json`)).toEqual(readListed());
+      expect(await loadPluginIndex(`${base}/array.json`)).toEqual(readZeta());
     });
 
     it('throws PluginNotFoundError on a non-2xx status', async () => {
@@ -617,9 +738,9 @@ describe('loadPluginIndex', () => {
     });
 
     it('passes a custom fetch and does not touch the network without one', async () => {
-      const fetch = vi.fn(async () => new Response('[{"name":"foo","npm":"foo"}]'));
+      const fetch = vi.fn(async () => new Response(JSON.stringify(v1(listed()))));
       const entries = await loadPluginIndex('https://example.com/index.json', { fetch });
-      expect(entries).toEqual([{ name: 'foo', source: { type: 'npm', spec: 'foo' } }]);
+      expect(entries).toEqual(readListed());
       expect(fetch).toHaveBeenCalledTimes(1);
       expect(fetch.mock.calls[0][0]).toBe('https://example.com/index.json');
       expect(fetch.mock.calls[0][1]?.signal).toBeInstanceOf(AbortSignal);
@@ -639,6 +760,49 @@ describe('loadPluginIndex', () => {
       ).rejects.toBeInstanceOf(PluginAcquireError);
       expect(seen?.aborted).toBe(true);
     });
+  });
+});
+
+describe('loadPluginIndexDocument', () => {
+  let tempDir: string;
+
+  beforeAll(() => {
+    tempDir = mkdtempSync(join(os.tmpdir(), 'plugin-index-document-'));
+  });
+
+  afterAll(() => {
+    rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  it('gives the whole index as read, updated included', async () => {
+    const file = join(tempDir, 'index.json');
+    writeFileSync(file, JSON.stringify(v1(listed())));
+
+    const document = await loadPluginIndexDocument(file);
+    expect(document).toEqual({ version: 1, updated: UPDATED, plugins: readListed() });
+    // what loadPluginIndex gives is the plugins of it
+    expect(await loadPluginIndex(file)).toEqual(document.plugins);
+  });
+
+  it('a bare array has no updated to give', async () => {
+    expect(await loadPluginIndexDocument([listed()])).toEqual({
+      version: 1,
+      plugins: readListed(),
+    });
+  });
+
+  it('fetches with the fetch it is given', async () => {
+    const fetch = vi.fn(async () => new Response(JSON.stringify(v1(listed()))));
+    const document = await loadPluginIndexDocument('https://example.com/index.json', { fetch });
+    expect(document.updated).toBe(UPDATED);
+    expect(document.plugins).toEqual(readListed());
+    expect(fetch.mock.calls[0][1]?.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it('is refused like the plugins are', async () => {
+    await expect(loadPluginIndexDocument({ plugins: [listed()] })).rejects.toBeInstanceOf(
+      PluginSourceError
+    );
   });
 });
 
@@ -662,8 +826,8 @@ describe('findIndexEntry', () => {
 
   it('returns the first of two entries with the same name', () => {
     const entries: PluginIndexEntry[] = [
-      { name: 'dup', version: '1', source: { type: 'npm', spec: 'dup' } },
-      { name: 'dup', version: '2', source: { type: 'npm', spec: 'dup' } },
+      { name: 'dup', version: '1', source: at('dup') },
+      { name: 'dup', version: '2', source: at('dup') },
     ];
     expect(findIndexEntry(entries, 'dup')?.version).toBe('1');
   });
@@ -725,9 +889,9 @@ describe('formatPluginIndex', () => {
   it('prints name@version, description, and the closing line', () => {
     const lines = formatPluginIndex(ENTRIES).split('\n');
     expect(lines).toEqual([
-      'alpha  Alpha plugin',
-      'Beta  Captures SCREENSHOTS',
-      'gamma',
+      'alpha@1.0.0  Alpha plugin',
+      'Beta@0.9.0  Captures SCREENSHOTS',
+      'gamma@2.3.4',
       'zeta@1.2.0  Sitemap generator',
       '(4 plugins — a static listing; installing one still goes through the access report)',
     ]);
@@ -744,9 +908,7 @@ describe('formatPluginIndex', () => {
   });
 
   it('prints the name alone when there is no description', () => {
-    expect(
-      formatPluginIndex([{ name: 'x', version: '2.0.0', source: { type: 'npm', spec: 'x' } }])
-    ).toBe(
+    expect(formatPluginIndex([{ name: 'x', version: '2.0.0', source: at('x') }])).toBe(
       [
         'x@2.0.0',
         '(1 plugins — a static listing; installing one still goes through the access report)',
@@ -758,247 +920,5 @@ describe('formatPluginIndex', () => {
     expect(formatPluginIndex([])).toBe(
       '(0 plugins — a static listing; installing one still goes through the access report)'
     );
-  });
-});
-
-const HEAD = '3f6a1c9e2b7d4058a1c6e9f0b2d4357a8c9e0f12';
-const OTHER = 'a'.repeat(40);
-
-function v1(...plugins: Record<string, unknown>[]): Record<string, unknown> {
-  return { version: 1, updated: '2026-12-05T08:00:00Z', plugins };
-}
-
-const listed = (extra: Record<string, unknown> = {}): Record<string, unknown> => ({
-  name: 'github',
-  version: '1.2.0',
-  repo: 'https://git.example.com/acme/plugins',
-  path: 'plugins/github',
-  ref: 'v1.2.0',
-  ...extra,
-});
-
-const refusal = (input: unknown): string => {
-  try {
-    normalizePluginIndex(input);
-  } catch (error) {
-    return (error as Error).message;
-  }
-  throw new Error('the index was accepted');
-};
-
-describe('what a listing says about a plugin', () => {
-  it('commit is the commit the plugin must be at — not another word for ref', () => {
-    const [both] = normalizePluginIndex([listed({ commit: HEAD })]);
-
-    expect(both.source).toEqual({
-      type: 'git',
-      url: 'https://git.example.com/acme/plugins',
-      subdir: 'plugins/github',
-      ref: 'v1.2.0',
-    });
-    expect(both.commit).toBe(HEAD);
-
-    // With no ref to fetch, the commit is what gets fetched.
-    const bare = listed({ commit: HEAD });
-    delete bare.ref;
-    const [only] = normalizePluginIndex([bare]);
-    expect(only.source).toEqual({
-      type: 'git',
-      url: 'https://git.example.com/acme/plugins',
-      subdir: 'plugins/github',
-      ref: HEAD,
-    });
-    expect(only.commit).toBe(HEAD);
-  });
-
-  it('a commit that is not a full commit id is refused', () => {
-    for (const commit of ['abc', HEAD.slice(0, 7), HEAD.toUpperCase(), `${HEAD}0`, 42]) {
-      expect(refusal([listed({ commit })])).toMatch(/Index entry #0: "commit" must be/);
-    }
-  });
-
-  it('a ref that starts with "-" is refused, whatever the format', () => {
-    expect(refusal([listed({ ref: '--upload-pack=evil' })])).toMatch(
-      /"ref" must not start with "-"/
-    );
-    const byTag = listed({ tag: '-x' });
-    delete byTag.ref;
-    expect(refusal([byTag])).toMatch(/"tag" must not start with "-"/);
-  });
-
-  it('path "." is the repository root', () => {
-    const [entry] = normalizePluginIndex([listed({ path: '.' })]);
-    const [inAnArray] = normalizePluginIndex([
-      { name: 'foo', repo: 'https://git.example.com/acme/foo', path: '.' },
-    ]);
-
-    expect(entry.source).toEqual({
-      type: 'git',
-      url: 'https://git.example.com/acme/plugins',
-      ref: 'v1.2.0',
-    });
-    expect(inAnArray.source).toEqual({ type: 'git', url: 'https://git.example.com/acme/foo' });
-  });
-
-  it('the fields this framework does not read are kept for the product', () => {
-    const [entry] = normalizePluginIndex(
-      v1(
-        listed({
-          author: 'ada',
-          license: 'MIT',
-          site: 'https://github.com',
-          requiresLogin: true,
-          minProduct: '1.44.0',
-        })
-      )
-    );
-
-    expect(entry.extra).toEqual({
-      author: 'ada',
-      license: 'MIT',
-      site: 'https://github.com',
-      requiresLogin: true,
-      minProduct: '1.44.0',
-    });
-    // an entry with nothing else has no `extra` at all
-    expect(normalizePluginIndex(v1(listed()))[0]).not.toHaveProperty('extra');
-  });
-
-  it('a deprecated entry says so, in the listing and to a search', () => {
-    const entries = normalizePluginIndex(
-      v1(
-        listed({ deprecated: { message: 'Renamed', replacedBy: 'hub' } }),
-        listed({ name: 'hub', path: 'plugins/hub', deprecated: { message: 'Gone' } })
-      )
-    );
-
-    expect(entries[0].deprecated).toEqual({ message: 'Renamed', replacedBy: 'hub' });
-    expect(formatPluginIndex(entries)).toContain('github@1.2.0  deprecated: Renamed (use "hub")');
-    expect(formatPluginIndex(entries)).toContain('hub@1.2.0  deprecated: Gone');
-  });
-});
-
-describe('an index that says which format it is', () => {
-  it('is read: the plugins, with every rule of format 1 applied', () => {
-    expect(normalizePluginIndex(v1(listed()))).toEqual([
-      {
-        name: 'github',
-        version: '1.2.0',
-        format: 1,
-        source: {
-          type: 'git',
-          url: 'https://git.example.com/acme/plugins',
-          subdir: 'plugins/github',
-          ref: 'v1.2.0',
-        },
-      },
-    ]);
-    expect(normalizePluginIndex(v1())).toEqual([]);
-  });
-
-  it.each([
-    [2, /Plugin index says version 2; this installer reads version 1/],
-    ['1', /Plugin index says version "1"; this installer reads version 1/],
-    [1.5, /Plugin index says version 1.5; this installer reads version 1/],
-  ])('refuses the whole index for version %j', (version, expected) => {
-    expect(refusal({ ...v1(listed()), version })).toMatch(expected);
-  });
-
-  it('ignores what it does not know at the top, and needs nothing but plugins', () => {
-    expect(normalizePluginIndex({ $schema: 'x', notes: 'hi', updated: 42, plugins: [] })).toEqual(
-      []
-    );
-    expect(normalizePluginIndex({ plugins: [{ name: 'foo', repo: 'r', path: 'p' }] })).toEqual([
-      { name: 'foo', source: { type: 'git', url: 'r', subdir: 'p' } },
-    ]);
-  });
-
-  it.each(['name', 'version', 'repo', 'path', 'ref'])('needs "%s"', (field) => {
-    const entry = listed();
-    delete entry[field];
-
-    const message = refusal(v1(entry));
-    // Without a repo there is no source at all, and that is what it says.
-    expect(message).toMatch(
-      field === 'repo' ? /no source/ : new RegExp(`Index entry #0.*"${field}"`)
-    );
-  });
-
-  it.each(['-github', 'github-', 'GitHub', 'github/plugin', 'a'.repeat(65), ''])(
-    'refuses the name %j',
-    (name) => {
-      expect(refusal(v1(listed({ name })))).toMatch(/Index entry #0.*"name"/);
-    }
-  );
-
-  it.each([
-    ['/plugins/github'],
-    ['plugins//github'],
-    ['plugins/../github'],
-    ['plugins/./github'],
-    ['plugins/..github'],
-    ['plugins\\github'],
-    ['plugins/gi\tthub'],
-  ])('refuses the path %j', (path) => {
-    expect(refusal(v1(listed({ path })))).toMatch(/Index entry #0.*"path"/);
-  });
-
-  it.each(['owner/repo', '/srv/plugins', 'file:///srv/plugins'])('refuses the repo %j', (repo) => {
-    expect(refusal(v1(listed({ repo })))).toMatch(
-      /Index entry #0: "repo" must be a full git address/
-    );
-  });
-
-  it('refuses a ref longer than 200 characters', () => {
-    expect(refusal(v1(listed({ ref: 'v'.repeat(201) })))).toMatch(/"ref" is longer than 200/);
-  });
-
-  it('format 1 lists git sources', () => {
-    expect(
-      refusal(v1({ name: 'tools', version: '1.0.0', npm: '@acme/tools', path: '.', ref: 'v1' }))
-    ).toMatch(/Index entry #0: format 1 lists git sources/);
-  });
-
-  it('a name twice is refused, and so is one directory for two names', () => {
-    const twice = refusal(v1(listed(), listed({ path: 'plugins/github-2' })));
-    expect(twice).toBe('Index entries #0 and #1 are both named "github".');
-
-    const shared = refusal(
-      v1(listed(), listed({ name: 'hub', path: 'plugins/github', ref: 'main' }))
-    );
-    expect(shared).toMatch(/#0 and #1 both point at .*plugins\/github/);
-  });
-
-  it('permissions are capabilities the access report knows, each once', () => {
-    expect(
-      refusal(v1(listed({ permissions: ['network', 'telepathy', 'cookies', 'network'] })))
-    ).toMatch(
-      new RegExp(
-        `^Index entry #0 \\("github"\\): "permissions" has "telepathy"; the access report knows: ${[...CAPABILITY_IDS].join(', ')}\\.$`
-      )
-    );
-    expect(refusal(v1(listed({ permissions: ['network', 'network'] })))).toBe(
-      'Index entry #0 ("github"): "permissions" names "network" twice'
-    );
-  });
-
-  it('deprecated needs a message, and replacedBy another name of the index', () => {
-    expect(refusal(v1(listed({ deprecated: true })))).toMatch(/Index entry #0: "deprecated"/);
-    expect(refusal(v1(listed({ deprecated: { replacedBy: 'hub' } })))).toMatch(
-      /Index entry #0: "deprecated.message"/
-    );
-    expect(refusal(v1(listed({ deprecated: { message: 'x', replacedBy: 'hub' } })))).toMatch(
-      /"github" is deprecated in favour of "hub", which the index does not list/
-    );
-    expect(refusal(v1(listed({ deprecated: { message: 'x', replacedBy: 'github' } })))).toMatch(
-      /in favour of itself/
-    );
-  });
-
-  it('an index without a version is read as before: nothing required but a name and a source', () => {
-    expect(normalizePluginIndex([{ name: 'foo', repo: 'r' }])).toEqual([
-      { name: 'foo', source: { type: 'git', url: 'r' } },
-    ]);
-    expect(normalizePluginIndex([listed(), listed({ path: 'elsewhere' })])).toHaveLength(2);
   });
 });

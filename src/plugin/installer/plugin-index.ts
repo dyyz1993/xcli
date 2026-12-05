@@ -3,16 +3,20 @@
  *
  * The framework ships no index of its own and no default address — a product
  * (or its users) points at one. This file reads such a listing from a URL or
- * a file, checks every entry, and turns it into `PluginIndexEntry` values the
+ * a file, checks every entry, and hands it on as `PluginIndexEntry` values the
  * installer can install from.
  *
- * An index says which format it is with a top-level `version`. One that does
- * is checked against that format's rules in full, and refused as a whole when
- * it breaks one — a bad entry may be the one that was tampered with. One that
- * does not (a bare array, an object without a `version`) is read field by
- * field, as leniently as before. What a listing says about a plugin — the
- * version it is, the commit it is at — is the installer's to check once the
- * files are there.
+ * There is one format. An index is an object — `version`, `updated` and
+ * `plugins` — or, tolerated, a bare array, which is the same format without
+ * those two fields. Every index is checked against that format in full and
+ * refused as a whole when it breaks one rule: a bad entry may be the one that
+ * was tampered with, and an index that could choose how strictly it is read
+ * would only have to leave its `version` out. The error says which entry and
+ * which field.
+ *
+ * What the format asks of a listing is half of it. What a listing says about a
+ * plugin — the version it is, the commit it is at — is the installer's to
+ * check once the files are there.
  */
 
 import { readFile } from 'node:fs/promises';
@@ -23,13 +27,11 @@ import { fileURLToPath } from 'node:url';
 import { CAPABILITY_IDS } from '../access-report.js';
 import { validateGitUrl } from './exec.js';
 import { PluginAcquireError, PluginNotFoundError, PluginSourceError } from './errors.js';
-import { NPM_PACKAGE_NAME_PATTERN, pluginNameFromPackageName } from './source.js';
 import type {
   GitSource,
-  NpmSource,
+  PluginIndexDocument,
   PluginIndexEntry,
   PluginIndexInput,
-  UrlSource,
 } from './types.js';
 
 function describeShape(input: unknown): string {
@@ -42,128 +44,62 @@ function describeShape(input: unknown): string {
   return `a ${typeof input}`;
 }
 
-const NPM_ALIASES = ['npm', 'package', 'packageName'] as const;
-const GIT_URL_ALIASES = ['repo', 'git', 'repository', 'gitUrl'] as const;
-const GIT_SUBDIR_ALIASES = ['path', 'subdir', 'directory'] as const;
-const GIT_REF_ALIASES = ['ref', 'branch', 'tag'] as const;
-const URL_ALIASES = ['url', 'tarball'] as const;
-
-/** The one index format there is. An index that declares another is refused whole. */
+/** The one index format there is. An index that says another is refused whole. */
 export const PLUGIN_INDEX_VERSION = 1;
 
 const COMMIT_PATTERN = /^[0-9a-f]{40}$/;
-/** A plugin's own name in a declared format: lower case, digits and `-`. */
-const FORMAT_NAME = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
-const FORMAT_NAME_MAX_LENGTH = 64;
+/** A plugin's name as an index writes it: lower case letters, digits and `-`. */
+const NAME = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
+const NAME_MAX_LENGTH = 64;
 const REF_MAX_LENGTH = 200;
+/** How an index writes a repository: `https://`, `ssh://`, or `git@host:path`. */
+const REPOSITORY = /^(?:(?:https|ssh):\/\/\S+|git@[\w.-]+:\S+)$/i;
+const HTTP_ADDRESS = /^https?:\/\/\S+$/i;
+/** A day, and the time that may follow it. */
+const ISO_8601_TIME =
+  /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?$/;
+/** Fields the format gives a rule that is not the product's to know: they are addresses. */
+const ADDRESS_FIELDS = ['homepage', 'site'] as const;
 
 /** The fields of an entry this framework reads; the rest is the product's. */
 const READ_FIELDS = new Set<string>([
   'name',
   'version',
+  'repo',
+  'path',
+  'ref',
+  'commit',
   'description',
   'permissions',
   'reviewed',
-  'commit',
   'deprecated',
-  'registry',
-  'integrity',
-  ...NPM_ALIASES,
-  ...GIT_URL_ALIASES,
-  ...GIT_SUBDIR_ALIASES,
-  ...GIT_REF_ALIASES,
-  ...URL_ALIASES,
 ]);
-
-/** The first alias present on the entry (not `undefined`), as `[alias, value]`; its value is not checked. */
-function firstAlias(
-  entry: Record<string, unknown>,
-  aliases: readonly string[]
-): [string, unknown] | undefined {
-  for (const alias of aliases) {
-    if (entry[alias] !== undefined && entry[alias] !== null) return [alias, entry[alias]];
-  }
-  return undefined;
-}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** A required non-empty string; the caller has made sure the field is present. */
+/** There, and not null: what an optional field has to be to count as given. */
+function given(value: unknown): boolean {
+  return value !== undefined && value !== null;
+}
+
+function show(value: unknown): string {
+  return JSON.stringify(value);
+}
+
+/** A non-empty string, or an error that names the field. */
 function requireString(where: string, field: string, value: unknown): string {
   if (typeof value !== 'string' || value.trim() === '') {
     throw new PluginSourceError(
-      `${where}: "${field}" must be a non-empty string, got ${JSON.stringify(value)}`
+      `${where}: "${field}" must be a non-empty string, got ${show(value)}`
     );
   }
   return value;
 }
 
-function requireOptionalString(where: string, field: string, value: unknown): string {
-  if (typeof value !== 'string') {
-    throw new PluginSourceError(
-      `${where}: "${field}" must be a string, got ${JSON.stringify(value)}`
-    );
-  }
-  return value;
-}
-
-/** Turns one raw entry into its `source`; throws when there is not exactly one kind. */
-function entrySource(where: string, entry: Record<string, unknown>): PluginIndexEntry['source'] {
-  const npm = firstAlias(entry, NPM_ALIASES);
-  const git = firstAlias(entry, GIT_URL_ALIASES);
-  const url = firstAlias(entry, URL_ALIASES);
-  const given = [npm, git, url].filter((found): found is [string, unknown] => found !== undefined);
-
-  if (given.length === 0) {
-    const name = typeof entry.name === 'string' ? entry.name : '?';
-    throw new PluginSourceError(
-      `${where} ("${name}"): no source — give one of npm / package, repo / git / repository or url / tarball`
-    );
-  }
-  if (given.length > 1) {
-    const fields = given.map(([alias]) => `"${alias}"`).join(', ');
-    throw new PluginSourceError(
-      `${where}: ${fields} are ${given.length} different sources; give exactly one`
-    );
-  }
-
-  if (npm) {
-    const source: NpmSource = { type: 'npm', spec: requireString(where, npm[0], npm[1]) };
-    const registry = firstAlias(entry, ['registry']);
-    if (registry) source.registry = requireString(where, 'registry', registry[1]);
-    return source;
-  }
-  if (git) {
-    const source: GitSource = { type: 'git', url: requireString(where, git[0], git[1]) };
-    const subdir = firstAlias(entry, GIT_SUBDIR_ALIASES);
-    if (subdir) {
-      const path = requireString(where, subdir[0], subdir[1]);
-      // "." is how a listing says "the repository's root".
-      if (path !== '.') source.subdir = path;
-    }
-    const ref = firstAlias(entry, GIT_REF_ALIASES);
-    if (ref) source.ref = validRef(where, ref[0], requireString(where, ref[0], ref[1]));
-    return source;
-  }
-  const source: UrlSource = { type: 'url', url: requireString(where, url![0], url![1]) };
-  const integrity = firstAlias(entry, ['integrity']);
-  if (integrity) source.integrity = requireString(where, 'integrity', integrity[1]);
-  return source;
-}
-
-function validRef(where: string, field: string, value: string): string {
-  // It is handed to git as a positional argument; a `-` would make it an option.
-  if (value.startsWith('-')) {
-    throw new PluginSourceError(`${where}: "${field}" must not start with "-", got ${show(value)}`);
-  }
-  if (value.length > REF_MAX_LENGTH) {
-    throw new PluginSourceError(
-      `${where}: "${field}" is longer than ${REF_MAX_LENGTH} characters, got ${value.length}`
-    );
-  }
-  return value;
+function isCapability(word: unknown): word is string {
+  return typeof word === 'string' && (CAPABILITY_IDS as readonly string[]).includes(word);
 }
 
 function hasControlChars(value: string): boolean {
@@ -174,77 +110,174 @@ function hasControlChars(value: string): boolean {
   return false;
 }
 
-function show(value: unknown): string {
-  return JSON.stringify(value);
+/** `"."` is not asked about here: it is the repository's root, and always allowed. */
+function isPathInside(value: string): boolean {
+  return (
+    !value.startsWith('/') &&
+    !value.includes('\\') &&
+    !hasControlChars(value) &&
+    !value.includes('..') &&
+    !value.split('/').some((segment) => segment === '' || segment === '.')
+  );
 }
 
-function normalizeEntry(raw: unknown, index: number, format: number | undefined): PluginIndexEntry {
+function isIsoTime(value: string): boolean {
+  return ISO_8601_TIME.test(value) && !Number.isNaN(Date.parse(value));
+}
+
+function isRepository(value: string): boolean {
+  // The general check of a git remote comes first; this narrows it to the ways
+  // an index may write one.
+  return validateGitUrl(value) && REPOSITORY.test(value);
+}
+
+function validRef(where: string, value: string): string {
+  // It is handed to git as a positional argument; a `-` would make it an option.
+  if (value.startsWith('-')) {
+    throw new PluginSourceError(`${where}: "ref" must not start with "-", got ${show(value)}`);
+  }
+  if (value.length > REF_MAX_LENGTH) {
+    throw new PluginSourceError(
+      `${where}: "ref" is longer than ${REF_MAX_LENGTH} characters, got ${value.length}`
+    );
+  }
+  return value;
+}
+
+/**
+ * One repository, however it is written: `https://Host/owner/repo`, its `.git`
+ * form, `git@Host:owner/repo` and `ssh://git@Host/owner/repo` are one. The host
+ * is not case-sensitive; the path below it is.
+ */
+function repositoryKey(url: string): string {
+  const withScheme = /^(?:https|ssh):\/\/(?:[^@/]+@)?([^/]+)\/(.+)$/i.exec(url);
+  const scp = withScheme ? null : /^git@([^:]+):(.+)$/.exec(url);
+  const host = withScheme?.[1] ?? scp?.[1] ?? url;
+  const path = withScheme?.[2] ?? scp?.[2];
+  return path === undefined
+    ? host.toLowerCase()
+    : `${host.toLowerCase()}/${path.replace(/\.git$/, '')}`;
+}
+
+/** One entry, checked against the format; the error says which entry and which field. */
+function entryOf(raw: unknown, index: number): PluginIndexEntry {
   const where = `Index entry #${index}`;
   if (!isRecord(raw)) {
     throw new PluginSourceError(
-      `${where}: expected an object with a name and a source, got ${JSON.stringify(raw)}`
+      `${where}: expected an object with the plugin's name and where it is, got ${show(raw)}`
     );
   }
-
-  const packageName = raw.name;
-  if (typeof packageName !== 'string' || !NPM_PACKAGE_NAME_PATTERN.test(packageName)) {
+  const name = raw.name;
+  if (typeof name !== 'string' || !NAME.test(name) || name.length > NAME_MAX_LENGTH) {
     throw new PluginSourceError(
-      `${where}: "name" must be a package name like "pkg" or "@scope/pkg", got ${JSON.stringify(
-        packageName
-      )}`
+      `${where}: "name" must be the plugin's own name: lower case letters, digits and "-", starting ` +
+        `and ending with a letter or a digit, at most ${NAME_MAX_LENGTH} characters, got ${show(name)}`
     );
   }
-  const name = pluginNameFromPackageName(packageName);
-  if (
-    format !== undefined &&
-    (name !== packageName || !FORMAT_NAME.test(name) || name.length > FORMAT_NAME_MAX_LENGTH)
-  ) {
+  const at = `${where} ("${name}")`;
+
+  /** A field the format requires: given, and a non-empty string. */
+  const needed = (field: string, what: string): string => {
+    const value = raw[field];
+    if (!given(value)) throw new PluginSourceError(`${at}: "${field}" is missing: ${what}`);
+    return requireString(at, field, value);
+  };
+
+  const version = needed(
+    'version',
+    'the version at "ref", which is checked once the files are there'
+  );
+  const repo = needed('repo', 'the git repository the plugin is in, as a full git address');
+  if (!isRepository(repo)) {
     throw new PluginSourceError(
-      `${where}: "name" is the plugin's own name in format ${format}: lower case letters, digits ` +
-        `and "-", starting and ending with a letter or a digit, at most ${FORMAT_NAME_MAX_LENGTH} ` +
-        `characters, got ${JSON.stringify(packageName)}`
+      `${at}: "repo" must be a full git address — https://host/owner/repo, git@host:owner/repo or ` +
+        `ssh://host/owner/repo — got ${show(repo)}`
     );
   }
-
-  const entry: PluginIndexEntry = { name, source: entrySource(where, raw) };
-  if (format !== undefined) entry.format = format;
-
-  if (raw.version !== undefined && raw.version !== null) {
-    entry.version = requireOptionalString(where, 'version', raw.version);
+  const path = needed('path', 'the directory with the package.json ("." for the root)');
+  if (path !== '.' && !isPathInside(path)) {
+    throw new PluginSourceError(
+      `${at}: "path" must be a path from the repository's root: "/" between folders, no leading "/", ` +
+        `no "." or ".." in it, got ${show(path)}`
+    );
   }
-  const commit = raw.commit;
-  if (commit !== undefined && commit !== null) {
-    entry.commit = requireString(where, 'commit', commit);
-    if (!COMMIT_PATTERN.test(entry.commit)) {
+  const ref = validRef(at, needed('ref', 'the tag, branch or commit to fetch'));
+
+  const source: GitSource = {
+    type: 'git',
+    url: repo,
+    ...(path === '.' ? {} : { subdir: path }),
+    ref,
+  };
+  const entry: PluginIndexEntry = { name, version, source };
+
+  if (given(raw.commit)) {
+    const commit = requireString(at, 'commit', raw.commit);
+    if (!COMMIT_PATTERN.test(commit)) {
       throw new PluginSourceError(
-        `${where}: "commit" must be a full commit id, 40 lower case hex digits, got ${show(entry.commit)}`
+        `${at}: "commit" must be a full commit id, 40 lower case hex digits, got ${show(commit)}`
       );
     }
-    // What is fetched when the listing names no ref.
-    if (entry.source.type === 'git' && !entry.source.ref) entry.source.ref = entry.commit;
+    entry.commit = commit;
   }
-  if (raw.description !== undefined && raw.description !== null) {
-    entry.description = requireOptionalString(where, 'description', raw.description);
+  if (given(raw.description)) {
+    if (typeof raw.description !== 'string') {
+      throw new PluginSourceError(
+        `${at}: "description" must be a string, got ${show(raw.description)}`
+      );
+    }
+    entry.description = raw.description;
   }
-  if (Array.isArray(raw.permissions)) {
-    const permissions = raw.permissions.filter(
-      (permission): permission is string => typeof permission === 'string'
-    );
-    if (permissions.length > 0) entry.permissions = permissions;
+  if (given(raw.permissions)) {
+    if (!Array.isArray(raw.permissions)) {
+      throw new PluginSourceError(
+        `${at}: "permissions" must be a list of capability words, got ${show(raw.permissions)}`
+      );
+    }
+    const permissions: unknown[] = raw.permissions;
+    const unknown = permissions.filter((permission) => !isCapability(permission));
+    if (unknown.length > 0) {
+      throw new PluginSourceError(
+        `${at}: "permissions" has ${unknown.map(show).join(', ')}; the access report knows: ` +
+          `${CAPABILITY_IDS.join(', ')}.`
+      );
+    }
+    const twice = permissions.find((permission, i) => permissions.indexOf(permission) !== i);
+    if (twice !== undefined) {
+      throw new PluginSourceError(`${at}: "permissions" names ${show(twice)} twice`);
+    }
+    // a copy: what the entry hands on is not the listing's own array
+    if (permissions.length > 0) entry.permissions = permissions.filter(isCapability);
   }
-  if (raw.reviewed === true) entry.reviewed = true;
-  if (raw.deprecated !== undefined && raw.deprecated !== null) {
+  if (given(raw.reviewed)) {
+    if (typeof raw.reviewed !== 'boolean') {
+      throw new PluginSourceError(
+        `${at}: "reviewed" must be true or false, got ${show(raw.reviewed)}`
+      );
+    }
+    if (raw.reviewed) entry.reviewed = true;
+  }
+  if (given(raw.deprecated)) {
     if (!isRecord(raw.deprecated)) {
       throw new PluginSourceError(
-        `${where}: "deprecated" must be an object with a "message", got ${JSON.stringify(raw.deprecated)}`
+        `${at}: "deprecated" must be an object with a "message", got ${show(raw.deprecated)}`
       );
     }
-    entry.deprecated = {
-      message: requireString(where, 'deprecated.message', raw.deprecated.message),
-    };
-    const replacedBy = raw.deprecated.replacedBy;
-    if (replacedBy !== undefined && replacedBy !== null) {
-      entry.deprecated.replacedBy = requireString(where, 'deprecated.replacedBy', replacedBy);
+    entry.deprecated = { message: requireString(at, 'deprecated.message', raw.deprecated.message) };
+    if (given(raw.deprecated.replacedBy)) {
+      entry.deprecated.replacedBy = requireString(
+        at,
+        'deprecated.replacedBy',
+        raw.deprecated.replacedBy
+      );
+    }
+  }
+  for (const field of ADDRESS_FIELDS) {
+    const value = raw[field];
+    if (given(value) && (typeof value !== 'string' || !HTTP_ADDRESS.test(value))) {
+      throw new PluginSourceError(
+        `${at}: "${field}" must be an http:// or https:// address, got ${show(value)}`
+      );
     }
   }
 
@@ -252,75 +285,13 @@ function normalizeEntry(raw: unknown, index: number, format: number | undefined)
     Object.entries(raw).filter(([field]) => !READ_FIELDS.has(field))
   );
   if (Object.keys(extra).length > 0) entry.extra = extra;
-
-  if (format !== undefined) checkFormat(where, raw, entry);
   return entry;
 }
 
-function checkFormat(where: string, raw: Record<string, unknown>, entry: PluginIndexEntry): void {
-  const missing = (field: string, what: string): PluginSourceError =>
-    new PluginSourceError(`${where} ("${entry.name}"): "${field}" is missing: ${what}`);
-
-  if (entry.version === undefined) {
-    throw missing('version', 'the version at "ref", which is checked once the files are there');
-  }
-  if (entry.source.type !== 'git') {
-    throw new PluginSourceError(
-      `${where}: format ${entry.format} lists git sources: give "repo", "path" and "ref"`
-    );
-  }
-  const repo = GIT_URL_ALIASES.find((alias) => raw[alias] !== undefined && raw[alias] !== null);
-  if (repo && !validateGitUrl(entry.source.url)) {
-    throw new PluginSourceError(
-      `${where}: "${repo}" must be a full git address such as https://host/owner/repo or ` +
-        `git@host:owner/repo, got ${show(entry.source.url)}`
-    );
-  }
-  const path = firstAlias(raw, GIT_SUBDIR_ALIASES);
-  if (!path) throw missing('path', 'the directory with the package.json ("." for the root)');
-  if (path[1] !== '.') {
-    const value = String(path[1]);
-    const bad =
-      value.startsWith('/') ||
-      value.includes('\\') ||
-      hasControlChars(value) ||
-      value.includes('..') ||
-      value.split('/').some((segment) => segment === '' || segment === '.');
-    if (bad) {
-      throw new PluginSourceError(
-        `${where}: "${path[0]}" must be a path from the repository's root: "/" between folders, ` +
-          `no leading "/", no "." or ".." in it, got ${show(path[1])}`
-      );
-    }
-  }
-  if (entry.source.ref === undefined) {
-    throw missing('ref', 'the tag, branch or commit to fetch');
-  }
-  if (entry.permissions) {
-    const unknown = entry.permissions.filter(
-      (permission) => !(CAPABILITY_IDS as readonly string[]).includes(permission)
-    );
-    if (unknown.length > 0) {
-      throw new PluginSourceError(
-        `${where} ("${entry.name}"): "permissions" has ${unknown.map(show).join(', ')}; ` +
-          `the access report knows: ${CAPABILITY_IDS.join(', ')}.`
-      );
-    }
-    const twice = entry.permissions.find(
-      (permission, i) => entry.permissions!.indexOf(permission) !== i
-    );
-    if (twice !== undefined) {
-      throw new PluginSourceError(
-        `${where} ("${entry.name}"): "permissions" names ${show(twice)} twice`
-      );
-    }
-  }
-}
-
-/** What one declared format holds every entry to; the whole index is refused when it breaks. */
-function checkFormatAcross(entries: readonly PluginIndexEntry[]): void {
+/** What holds across an index: the whole index is refused when one of these breaks. */
+function checkAcross(entries: readonly PluginIndexEntry[]): void {
   const byName = new Map<string, number>();
-  const byLocation = new Map<string, [number, PluginIndexEntry]>();
+  const byDirectory = new Map<string, [number, PluginIndexEntry]>();
   for (const [index, entry] of entries.entries()) {
     const named = byName.get(entry.name);
     if (named !== undefined) {
@@ -330,16 +301,14 @@ function checkFormatAcross(entries: readonly PluginIndexEntry[]): void {
     }
     byName.set(entry.name, index);
 
-    if (entry.source.type === 'git') {
-      const location = `${entry.source.url} at ${entry.source.subdir ?? '.'}`;
-      const first = byLocation.get(location);
-      if (first) {
-        throw new PluginSourceError(
-          `Index entries #${first[0]} and #${index} both point at ${location}, as "${first[1].name}" and "${entry.name}".`
-        );
-      }
-      byLocation.set(location, [index, entry]);
+    const directory = `${repositoryKey(entry.source.url)} at ${entry.source.subdir ?? '.'}`;
+    const first = byDirectory.get(directory);
+    if (first) {
+      throw new PluginSourceError(
+        `Index entries #${first[0]} and #${index} both point at ${directory}, as "${first[1].name}" and "${entry.name}".`
+      );
     }
+    byDirectory.set(directory, [index, entry]);
   }
   for (const entry of entries) {
     const replacedBy = entry.deprecated?.replacedBy;
@@ -358,46 +327,62 @@ function checkFormatAcross(entries: readonly PluginIndexEntry[]): void {
 }
 
 /**
- * Checks a static index and brings every entry into the shape the installer
- * takes. Accepts the listing as an array, or as an object with a `plugins`
- * array; the input is not modified.
+ * Reads a static index and checks it, whole.
  *
- * An object may declare its format with `version`. It is then checked against
- * that format in full: `PLUGIN_INDEX_VERSION` is the only one there is, and
- * the whole index is refused — not one entry skipped — for any breach. The
- * error says which entry and which field.
+ * An index is an object with `version`, `updated` and `plugins`, or a bare
+ * array — the same format without the first two. Either way every entry is
+ * held to the format and the whole index is refused, not one entry skipped,
+ * for any breach. The input is not modified.
  *
- * @throws PluginSourceError when the listing is not one of those shapes,
- *   declares a format this does not know, or (in a declared format) breaks
- *   one of its rules. Without a declaration, an entry only has to be an
- *   object with a valid `name` and exactly one source.
+ * @throws PluginSourceError when the input is not an index, says a format
+ *   this does not know, or — in any position — breaks one of the format's
+ *   rules. The message says which entry and which field.
  */
-export function normalizePluginIndex(input: unknown): PluginIndexEntry[] {
-  let rawEntries: readonly unknown[];
-  let format: number | undefined;
+export function readPluginIndex(input: unknown): PluginIndexDocument {
+  // A bare array is format 1 without the two fields the object has.
   if (Array.isArray(input)) {
-    rawEntries = input;
-  } else if (isRecord(input) && Array.isArray(input.plugins)) {
-    rawEntries = input.plugins;
-    if (input.version !== undefined && input.version !== null) {
-      if (input.version !== PLUGIN_INDEX_VERSION) {
-        throw new PluginSourceError(
-          `Plugin index says version ${JSON.stringify(input.version)}; this installer reads version ` +
-            `${PLUGIN_INDEX_VERSION}. The index is refused rather than guessed at.`
-        );
-      }
-      format = PLUGIN_INDEX_VERSION;
-    }
-  } else {
+    const plugins = input.map(entryOf);
+    checkAcross(plugins);
+    return { version: PLUGIN_INDEX_VERSION, plugins };
+  }
+  if (!isRecord(input) || !Array.isArray(input.plugins)) {
     throw new PluginSourceError(
       `Plugin index must be an array of entries or an object with a "plugins" array, got ${describeShape(
         input
       )}`
     );
   }
-  const entries = rawEntries.map((raw, index) => normalizeEntry(raw, index, format));
-  if (format !== undefined) checkFormatAcross(entries);
-  return entries;
+  if (!given(input.version)) {
+    throw new PluginSourceError(
+      'Plugin index does not say which format it is: an object has "version": 1, "updated" and ' +
+        '"plugins"; a bare array is read as format 1. The index is refused rather than guessed at.'
+    );
+  }
+  if (input.version !== PLUGIN_INDEX_VERSION) {
+    throw new PluginSourceError(
+      `Plugin index says version ${show(input.version)}; this installer reads version ` +
+        `${PLUGIN_INDEX_VERSION}. The index is refused rather than guessed at.`
+    );
+  }
+  const updated = input.updated;
+  if (!given(updated)) {
+    throw new PluginSourceError(
+      'Plugin index: "updated" is missing: the time the index last changed, as an ISO 8601 string'
+    );
+  }
+  if (typeof updated !== 'string' || !isIsoTime(updated)) {
+    throw new PluginSourceError(
+      `Plugin index: "updated" must be an ISO 8601 time string such as 2026-12-05T08:00:00Z, got ${show(updated)}`
+    );
+  }
+  const plugins = input.plugins.map(entryOf);
+  checkAcross(plugins);
+  return { version: PLUGIN_INDEX_VERSION, updated, plugins };
+}
+
+/** The plugins of an index, checked whole; see `readPluginIndex`. */
+export function normalizePluginIndex(input: unknown): PluginIndexEntry[] {
+  return readPluginIndex(input).plugins;
 }
 
 function parseJson(text: string, label: string): unknown {
@@ -471,8 +456,22 @@ export interface LoadPluginIndexOptions {
   timeoutMs?: number;
 }
 
+/** The index as JSON, from wherever it is: an address, a file, or the listing itself. */
+function fetchIndex(
+  from: string | PluginIndexInput,
+  options: LoadPluginIndexOptions
+): Promise<unknown> {
+  if (typeof from !== 'string') return Promise.resolve(from);
+
+  if (from.startsWith('http://') || from.startsWith('https://')) return loadFromHttp(from, options);
+  if (from.startsWith('file://')) return loadFromFile(fileURLToPath(from));
+  if (from === '') throw new PluginSourceError('Plugin index location is an empty string');
+  return loadFromFile(from);
+}
+
 /**
- * Reads a static plugin index and checks it.
+ * Reads a static index whole: the format, when it last changed, and its
+ * plugins — every one of them checked, the whole index refused for any breach.
  *
  * `from` is an `http://` or `https://` URL, a `file://` URL, a file path
  * (`~` is expanded), or the listing itself.
@@ -481,25 +480,22 @@ export interface LoadPluginIndexOptions {
  *   there is no such file.
  * @throws PluginAcquireError when the request does not finish in
  *   `timeoutMs`, or fails for another network reason.
- * @throws PluginSourceError when the response or file is not JSON, or the
- *   listing is not an index (see `normalizePluginIndex`).
+ * @throws PluginSourceError when the response or file is not JSON, or is not
+ *   an index that holds to the format (see `readPluginIndex`).
  */
+export async function loadPluginIndexDocument(
+  from: string | PluginIndexInput,
+  options: LoadPluginIndexOptions = {}
+): Promise<PluginIndexDocument> {
+  return readPluginIndex(await fetchIndex(from, options));
+}
+
+/** The plugins of a static index; `loadPluginIndexDocument` without the format and the time. */
 export async function loadPluginIndex(
   from: string | PluginIndexInput,
   options: LoadPluginIndexOptions = {}
 ): Promise<PluginIndexEntry[]> {
-  if (typeof from !== 'string') return normalizePluginIndex(from);
-
-  if (from.startsWith('http://') || from.startsWith('https://')) {
-    return normalizePluginIndex(await loadFromHttp(from, options));
-  }
-  if (from.startsWith('file://')) {
-    return normalizePluginIndex(await loadFromFile(fileURLToPath(from)));
-  }
-  if (from === '') {
-    throw new PluginSourceError('Plugin index location is an empty string');
-  }
-  return normalizePluginIndex(await loadFromFile(from));
+  return (await loadPluginIndexDocument(from, options)).plugins;
 }
 
 /** The entry named `name`, exactly; a scope on `name` is ignored. */

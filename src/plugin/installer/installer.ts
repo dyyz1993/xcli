@@ -25,7 +25,7 @@ import { acquireGit } from './git.js';
 import { acquireLocal } from './local.js';
 import { readManifest, removeManifestEntry, upsertManifestEntry } from './manifest.js';
 import { acquireNpm } from './npm.js';
-import { findIndexEntry, loadPluginIndex } from './plugin-index.js';
+import { findIndexEntry, loadPluginIndex, loadPluginIndexDocument } from './plugin-index.js';
 import { linkPluginRuntime } from '../plugin-runtime.js';
 import {
   describePluginSource,
@@ -40,6 +40,7 @@ import type {
   AcquireResult,
   InstallIo,
   PluginCandidate,
+  PluginIndexDocument,
   PluginIndexEntry,
   PluginIndexInput,
   PluginSource,
@@ -58,14 +59,14 @@ const STAGING_NAME = 'incoming';
 
 /** What a listing (an index entry) says about a plugin, beyond where its files are. */
 interface Listing {
+  /** an index named the files: its `path` is the directory that holds the package.json */
+  fromIndex: boolean;
   reviewed?: boolean;
   permissions?: string[];
   /** the version the listing says the plugin is; checked against package.json */
   version?: string;
   /** the commit the listing says a git source is at; checked against HEAD */
   commit?: string;
-  /** the index declared its format; its rules hold here too */
-  format?: number;
   deprecated?: { message: string; replacedBy?: string };
   /** where the listing was read from, for the manifest */
   index?: string;
@@ -340,7 +341,7 @@ export class PluginInstaller {
       const { source } = await this.resolveSource(previous.source);
       const plugin = await this.installOne(
         source,
-        {},
+        { fromIndex: false },
         {
           force: true,
           yes: options.yes,
@@ -369,7 +370,16 @@ export class PluginInstaller {
     return (await this.get(name)) !== undefined;
   }
 
-  /** Read a static index: an `http(s)://` URL, a file path, or the parsed index itself. */
+  /**
+   * Read a static index whole: the format, when the index last changed, and
+   * its plugins. `from` is an `http(s)://` URL, a file path, or the listing itself.
+   * Every entry is checked, and the whole index is refused for any breach.
+   */
+  readIndex(from: string | PluginIndexInput): Promise<PluginIndexDocument> {
+    return loadPluginIndexDocument(from, { fetch: this.fetch, timeoutMs: this.timeoutMs });
+  }
+
+  /** The plugins of a static index — `readIndex` without the format and the time. */
   loadIndex(from: string | PluginIndexInput): Promise<PluginIndexEntry[]> {
     return loadPluginIndex(from, { fetch: this.fetch, timeoutMs: this.timeoutMs });
   }
@@ -497,7 +507,7 @@ export class PluginInstaller {
         ? parsePluginSource(input, { customKinds: this.customKinds() })
         : input;
     const source = normalizePluginSource(parsed);
-    if (source.type !== 'index') return { source, listing: {} };
+    if (source.type !== 'index') return { source, listing: { fromIndex: false } };
 
     const entries = await loadPluginIndex(source.index, {
       fetch: this.fetch,
@@ -511,11 +521,11 @@ export class PluginInstaller {
     return {
       source: normalizePluginSource({ ...entry.source, name: entry.name }),
       listing: {
+        fromIndex: true,
         reviewed: entry.reviewed === true,
         permissions: entry.permissions,
         version: entry.version,
         commit: entry.commit,
-        format: entry.format,
         deprecated: entry.deprecated,
         index: typeof source.index === 'string' ? source.index : undefined,
       },
@@ -556,10 +566,9 @@ export class PluginInstaller {
     acquired: AcquireResult,
     listing: Listing
   ): void {
-    if (listing.format !== undefined && !pkg) {
+    if (!pkg && listing.fromIndex) {
       throw new PluginInvalidError(
-        `"${name}" has no package.json: in index format ${listing.format} the path is the ` +
-          'directory that holds one'
+        `"${name}" has no package.json: the listing's path is the directory that holds one`
       );
     }
     const version = pkg?.version ?? acquired.version;

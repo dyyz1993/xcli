@@ -13,7 +13,7 @@ source alike:
 | `npm`           | a package from a registry — the public one, or a private one the user's npm configuration knows | `@acme/greet`, `acme-greet@^2`, `acme-greet@next`                                                                                                         |
 | `url`           | a tarball, or one plugin file, over `https`                                                     | `https://example.com/greet.tgz`, `https://example.com/greet.js`                                                                                           |
 | `local`         | a directory on this machine                                                                     | `./greet`, `~/plugins/greet`, `/opt/greet`                                                                                                                |
-| `index`         | an entry of a static listing that points at one of the above                                    | `index:https://example.com/plugins.json#greet`                                                                                                            |
+| `index`         | an entry of a static index: a directory of a git repository                                    | `index:https://example.com/plugins.json#greet`                                                                                                            |
 | a product's own | whatever a source kind the product registered gets                                              | `<kind>:<value>`                                                                                                                                          |
 
 A product does not write an installer of its own. It passes the directory its
@@ -178,9 +178,11 @@ does not carry over.
 
 ## A static index
 
-An index is a JSON file — an object with a `plugins` array, or a plain array —
-that lists plugins and where to get them. A product hosts one, or leaves it to
-its users; the framework ships none and has no default address.
+An index is a JSON file that lists plugins and where to get them. There is one
+format: an object with `version`, `updated` and `plugins` — or, tolerated, a
+bare array, which is the same format without the first two. A product hosts
+one, or leaves it to its users; the framework ships none and has no default
+address.
 
 ```json
 {
@@ -210,44 +212,51 @@ its users; the framework ships none and has no default address.
 }
 ```
 
-**`version: 1` is a promise, and it is kept.** An index that names its format
-is checked against it in full, and refused as a whole when it breaks one rule:
-a bad entry may be the one that was tampered with. The error says which entry
-and which field. Format 1 asks of every entry:
+**There is one format, and every index is held to it.** An index is checked in
+full and refused as a whole when it breaks one rule: a bad entry may be the one
+that was tampered with, and an index that could choose how strictly it is read
+would only have to leave its `version` out. The error says which entry and
+which field. The object form needs `version` to be `1` and `updated` an ISO
+8601 time. Every entry:
 
 - `name`, `version`, `repo`, `path` and `ref`;
-- names unique, and one repository directory for one name;
-- `repo` a full git address, `path` relative to the repository's root (`"."`
-  for the root), `ref` not starting with `-`;
+- names unique, and one repository directory for one name — however the
+  repository is spelled: `https://host/owner/repo`, its `.git` form,
+  `git@host:owner/repo` and `ssh://git@host/owner/repo` are one;
+- `name` lower case letters, digits and `-`, at most 64 characters;
+- `repo` one of those ways of writing a repository: `https://`, `ssh://` or
+  `git@host:path` — never `file://`, a local path or `owner/repo`;
+- `path` relative to the repository's root (`"."` for the root): `/` between
+  folders, no `\`, no control character, no `.` or `..` in it;
+- `ref` a tag, a branch or a commit, not starting with `-`, at most 200
+  characters;
 - `commit`, when given, a full commit id;
-- `permissions` from the access report's vocabulary, each once;
+- `permissions` a list of the access report's vocabulary, each once;
+- `reviewed`, when given, `true` or `false`;
+- `homepage` and `site`, when given, `http://` or `https://` addresses;
 - a deprecated entry's `replacedBy` naming another entry of the index.
 
-In any format, the listing is taken at its word once the files are there: the
+Then the listing is taken at its word once the files are there: the
 `package.json`'s version has to be the entry's `version`, and HEAD its
-`commit`, or nothing lands. In format 1, `path` has to be the directory that
-holds the `package.json`. A deprecated entry is installed, and says so first.
-The manifest records the index it came from.
-
-An index without a `version` — a plain array, an object without one — is read
-as leniently as before: an entry needs a `name` and exactly one source.
-Field names are forgiving either way: `npm` / `package`, `repo` / `git` /
-`repository` with `path` / `subdir` and `ref` / `branch` / `tag`, or `url` /
-`tarball`. `commit` is never another word for `ref`: it is the commit the
-plugin has to be at — and what is fetched when the entry names no ref.
+`commit`; `path` has to be the directory that holds the `package.json`. If any
+of that is not so, nothing lands. When the entry names no `commit`, the one
+that was fetched is what the manifest records. A deprecated entry is installed,
+and says so first. The manifest records the index it came from.
 
 An entry's `permissions` are what the access report holds the code against;
 `reviewed` is a maintainer's word that the gate honours for medium risk. The
 caller may say that word itself, with `install(source, { reviewed: true })`;
-given, it outranks the entry. The
-fields the framework does not read are kept as they are, on `entry.extra`, for
-the product's own — a site, a version floor, dependencies.
+given, it outranks the entry. The fields the framework does not read are kept
+as they were, on `entry.extra`, for the product's own — a site, a version
+floor, dependencies. What only the product can judge is not judged here: that
+the name is not one of its built-in plugins', that it matches the plugin's own
+metadata, a minimum product version.
 
 ```typescript
 import { formatPluginIndex } from '@dyyz1993/xcli-core';
 
-const plugins = await installer.loadIndex('https://example.com/plugins.json');
-process.stdout.write(formatPluginIndex(plugins) + '\n');
+const { updated, plugins } = await installer.readIndex('https://example.com/plugins.json');
+process.stdout.write(`Updated ${updated}\n${formatPluginIndex(plugins)}\n`);
 
 await installer.install({
   type: 'index',
