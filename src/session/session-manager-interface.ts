@@ -2,9 +2,9 @@
  * Generic session manager contract.
  *
  * Core provides a base implementation ({@link SessionManager}),
- * but downstream projects (e.g. xbrowser) can extend it with
- * their own session metadata type that carries domain-specific state such as
- * Playwright `Page` instances or WebSocket connections.
+ * but downstream projects can extend it with their own session metadata type
+ * that carries domain-specific state such as a live connection or a handle to
+ * an external process.
  *
  * @typeParam TMeta - The session metadata type. Must at minimum contain `id`
  *   and `name` fields.

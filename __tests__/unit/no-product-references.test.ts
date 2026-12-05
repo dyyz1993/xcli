@@ -1,0 +1,48 @@
+import { describe, it, expect } from 'vitest';
+import { readdirSync, readFileSync, statSync } from 'fs';
+import { join, resolve } from 'path';
+import { fileURLToPath } from 'url';
+
+/**
+ * The framework belongs to every CLI that needs plugins, not to one of them.
+ * The name of a product built on it has no place in its source, tests, docs,
+ * README or changelog — not in a comment, not as an example value.
+ *
+ * The needle is assembled at run time so that this file does not contain the
+ * literal either.
+ */
+const NEEDLE = ['x', 'browser'].join('').toLowerCase();
+
+const ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
+
+/** Directories are walked recursively; every other path is a single file. */
+const SCAN = ['src', '__tests__', 'docs', '.github', 'README.md', 'CHANGELOG.md', 'MIGRATION-v0.15.md'];
+
+function listFiles(path: string): string[] {
+  if (!statSync(path).isDirectory()) return [path];
+  const files: string[] = [];
+  for (const entry of readdirSync(path, { withFileTypes: true })) {
+    const full = join(path, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...listFiles(full));
+    } else if (entry.isFile()) {
+      files.push(full);
+    }
+  }
+  return files.sort();
+}
+
+describe('no product references', () => {
+  it('names no product built on the framework in source, tests, docs, README or changelog', () => {
+    const offenders = SCAN.flatMap((rel) => listFiles(resolve(ROOT, rel))).filter((file) =>
+      readFileSync(file, 'utf-8').toLowerCase().includes(NEEDLE)
+    );
+
+    expect(
+      offenders,
+      `These files name a product built on the framework:\n${offenders
+        .map((f) => f.slice(ROOT.length + 1))
+        .join('\n')}`
+    ).toEqual([]);
+  });
+});
