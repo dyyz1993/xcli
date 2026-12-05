@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.19.2] - 2026-12-05
+
+> 第一个从这个仓库发布的版本。代码与 0.19.1 相同，变化都在仓库、构建和发布上。
+
+### Changed
+
+- `package.json` 的 `repository`、`homepage`、`bugs` 指向本仓库
+- 包管理器固定为 pnpm 10.24.0（`packageManager`）
+- 持续集成：Node 20 / 22 / 24 上构建、类型检查、lint、测试
+- 发布改为 npm Trusted Publishing（OIDC），不再使用 token
+- 文档、注释和测试示例里不再出现任何下游产品的名字，并有一个测试守着这一点
+
 ## [0.19.1] - 2026-09-08
 
 > 这一版当时从本机直接发到了 npm，对应的提交没有推送到 git。独立仓库建好后补录在此，源码同步进本仓库。
