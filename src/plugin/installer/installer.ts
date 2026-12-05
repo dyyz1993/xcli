@@ -107,6 +107,14 @@ export interface InstallOptions {
   force?: boolean;
   /** the caller read the access report and accepts it (see access-gate.ts) */
   yes?: boolean;
+  /**
+   * The caller knows this plugin was reviewed — an entry of a marketplace the
+   * product runs itself, for instance, where no index says so. A plugin that is
+   * merely medium risk is then disclosed and installed where it would be asked
+   * about; high risk is never waived by it. Left out, the listing's own
+   * `reviewed` decides; given, it outranks the listing.
+   */
+  reviewed?: boolean;
   io?: InstallIo;
   /** per program call and download; default the installer's */
   timeoutMs?: number;
@@ -321,8 +329,9 @@ export class PluginInstaller {
    * Install the recorded source of `name` again and keep what comes back.
    *
    * An update is new code: it goes through the gate again, and a listing's
-   * review does not carry over. `changed` says whether what is installed now
-   * is another commit, version or digest than before.
+   * review does not carry over. The caller may say again that it was reviewed
+   * (`reviewed`). `changed` says whether what is installed now is another
+   * commit, version or digest than before.
    */
   update(name: string, options: InstallOptions = {}): Promise<UpdateResult> {
     return this.exclusive(async () => {
@@ -332,7 +341,13 @@ export class PluginInstaller {
       const plugin = await this.installOne(
         source,
         {},
-        { force: true, yes: options.yes, io: options.io, timeoutMs: options.timeoutMs }
+        {
+          force: true,
+          yes: options.yes,
+          reviewed: options.reviewed,
+          io: options.io,
+          timeoutMs: options.timeoutMs,
+        }
       );
       return { plugin, changed: !sameResolved(previous.resolved, plugin.resolved), previous };
     });
@@ -413,7 +428,7 @@ export class PluginInstaller {
     await gateOnPluginAccess({
       dir: context.stagingDir,
       source: source.type,
-      reviewed: listing.reviewed === true,
+      reviewed: (options.reviewed ?? listing.reviewed) === true,
       yes: options.yes ?? this.yes,
       io: context.io,
       metadataField: this.metadataField,

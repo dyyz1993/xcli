@@ -52,6 +52,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - 条目里框架不读的字段原样保留在 `entry.extra`；`deprecated` 条目照常安装，先在输出里说明
   - 清单记录索引的来源（`resolved.index`）
 - `install(source, { name })`：给插件起一个与包名无关的名字（CLI 的 `--name`）
+- `install(source, { reviewed: true })`：调用方自己说「这一个评审过」——没有索引替它说的来源
+  （产品自带的 marketplace）也能让中风险插件只披露、不询问；高风险照旧不豁免。传了就压过清单里的
+  `reviewed`，不传则由清单决定。`installAll` 里对每一个插件都算，`update` 里不自动沿用
 - `PluginInstaller({ requireMetadata: true })`：`package.json` 没有元数据字段的插件拒绝安装，
   而不是只警告
 - `exports` 增加 `require` 和 `default` 条件：CommonJS 插件可以 `require('@dyyz1993/xcli-core')`

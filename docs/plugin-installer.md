@@ -145,8 +145,10 @@ whether it uses logged-in sessions — and the gate acts on it:
 - medium or high risk from anywhere else: in a terminal the report is printed
   and the person is asked; without a terminal the install fails with
   `PluginAccessConfirmationRequiredError`, and `--yes` is the explicit consent;
-- a listing's entry marked `reviewed`: medium risk is disclosed, not asked; high
-  risk is never waived.
+- a plugin said to be reviewed: medium risk is disclosed, not asked; high risk
+  is never waived. A listing's entry says so with `reviewed: true`. Where no
+  listing does — a marketplace the product runs itself — the caller says so
+  with `install(source, { reviewed: true })`.
 
 ```typescript
 import { formatAccessReport, PluginAccessConfirmationRequiredError } from '@dyyz1993/xcli-core';
@@ -162,6 +164,9 @@ try {
 
 // the caller read the report and accepts it
 await installer.install('github:acme/greet', { yes: true });
+
+// the product knows this one was reviewed; no listing says so
+await installer.install({ type: 'marketplace', value: 'tools' }, { reviewed: true });
 
 // only look
 const { report } = await installer.inspect('github:acme/greet');
@@ -233,6 +238,8 @@ plugin has to be at — and what is fetched when the entry names no ref.
 
 An entry's `permissions` are what the access report holds the code against;
 `reviewed` is a maintainer's word that the gate honours for medium risk. The
+caller may say that word itself, with `install(source, { reviewed: true })`;
+given, it outranks the entry. The
 fields the framework does not read are kept as they are, on `entry.extra`, for
 the product's own — a site, a version floor, dependencies.
 

@@ -346,6 +346,110 @@ describe('install — a kind a product registered', () => {
   });
 });
 
+describe('the reviewed option', () => {
+  interface Listing {
+    type: 'marketplace';
+    value: string;
+  }
+
+  // A product's own marketplace is a kind it registered, and whether an entry
+  // was reviewed is what the product knows. No index is involved.
+  function marketplace(...files: Record<string, string>[]): SourceAcquirer<Listing> {
+    return async (source, context) => {
+      if (files.length === 1) {
+        writePlugin(context.stagingDir, files[0], { name: 'tools' });
+        return;
+      }
+      files.forEach((plugin, at) =>
+        writePlugin(join(context.stagingDir, `plugin-${at}`), plugin, { name: `tools-${at}` })
+      );
+    };
+  }
+
+  it('what the caller says was reviewed is disclosed, not asked', async () => {
+    const streams = quietIo();
+
+    const plugin = await installer({
+      sources: { marketplace: marketplace({ 'index.js': WRITER }) },
+      io: streams.io,
+    }).install({ type: 'marketplace', value: 'tools' }, { reviewed: true });
+
+    expect(plugin.name).toBe('tools');
+    expect(streams.said()).toContain('"tools" is reviewed');
+  });
+
+  it('the same plugin without the word needs an answer', async () => {
+    await expect(
+      installer({ sources: { marketplace: marketplace({ 'index.js': WRITER }) } }).install({
+        type: 'marketplace',
+        value: 'tools',
+      })
+    ).rejects.toBeInstanceOf(PluginAccessConfirmationRequiredError);
+  });
+
+  it('the word never waives high risk', async () => {
+    await expect(
+      installer({ sources: { marketplace: marketplace({ 'index.js': HOSTILE }) } }).install(
+        { type: 'marketplace', value: 'tools' },
+        { reviewed: true }
+      )
+    ).rejects.toBeInstanceOf(PluginAccessConfirmationRequiredError);
+    expect(entries()).toEqual([]);
+  });
+
+  it('an explicit false outranks a listing that says reviewed', async () => {
+    const git = fakeGit({
+      commit: '9'.repeat(40),
+      files: { 'index.js': WRITER },
+      pkg: { name: 'tools' },
+    });
+
+    await expect(
+      installer({ sources: { git: git.acquirer } }).install(
+        {
+          type: 'index',
+          index: [{ name: 'tools', repo: 'https://github.com/acme/tools', reviewed: true }],
+          name: 'tools',
+        },
+        { reviewed: false }
+      )
+    ).rejects.toBeInstanceOf(PluginAccessConfirmationRequiredError);
+  });
+
+  it('counts for every plugin the source holds', async () => {
+    const pair = {
+      sources: { marketplace: marketplace({ 'index.js': WRITER }, { 'index.js': WRITER }) },
+    };
+    const source = { type: 'marketplace' as const, value: 'all' };
+
+    // Without the word the first plugin is refused, so nothing of the two lands.
+    await expect(installer(pair).installAll(source)).rejects.toBeInstanceOf(
+      PluginAccessConfirmationRequiredError
+    );
+    expect(entries()).toEqual([]);
+
+    const plugins = await installer(pair).installAll(source, { reviewed: true });
+    expect(plugins.map((p) => p.name)).toEqual(['tools-0', 'tools-1']);
+  });
+
+  it('an update does not carry the word over by itself; the caller may say it again', async () => {
+    const source = { type: 'marketplace' as const, value: 'tools' };
+    const target = installer({ sources: { marketplace: marketplace({ 'index.js': WRITER }) } });
+
+    await target.install(source, { reviewed: true });
+    await expect(target.update('tools')).rejects.toBeInstanceOf(
+      PluginAccessConfirmationRequiredError
+    );
+    await target.update('tools', { reviewed: true });
+
+    await target.uninstall('tools');
+    await target.install(source, { yes: true });
+    await expect(target.update('tools', { reviewed: true })).resolves.toMatchObject({
+      changed: false,
+    });
+  });
+});
+
 describe('install — what plugins can import', () => {
   const linkTo = (name: string): string | null => {
     const link = join(pluginsDir, 'node_modules', ...name.split('/'));
