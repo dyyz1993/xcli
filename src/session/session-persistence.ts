@@ -1,6 +1,5 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { homedir } from 'os';
 
 /**
  * Adapter interface for session persistence.
@@ -25,9 +24,10 @@ export interface SessionPersistence<TMeta extends { id: string; name: string }> 
 }
 
 /**
- * Default file-based session persistence.
+ * File-based session persistence.
  *
- * Stores each session as a JSON file in `{baseDir}/{name}.json`.
+ * Stores each session as a JSON file in `{baseDir}/{name}.json`. The framework
+ * has no default directory: the host must pass `baseDir` explicitly.
  *
  * @typeParam TMeta - Session metadata type.
  */
@@ -36,8 +36,13 @@ export class FileSessionPersistence<
 > implements SessionPersistence<TMeta> {
   private readonly dir: string;
 
-  constructor(baseDir?: string) {
-    this.dir = baseDir ?? path.join(homedir(), '.xcli', 'sessions');
+  constructor(baseDir: string) {
+    if (!baseDir) {
+      throw new Error(
+        'FileSessionPersistence requires an explicit baseDir: the framework has no default session directory'
+      );
+    }
+    this.dir = baseDir;
     fs.mkdirSync(this.dir, { recursive: true });
   }
 

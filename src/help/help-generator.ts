@@ -315,7 +315,7 @@ export class HelpGenerator {
     commands: Array<{ name: string; description: string }>,
     options?: HelpOptions & { cliName?: string }
   ): string {
-    const { emoji, cliName } = { emoji: true, cliName: 'xcli', ...options };
+    const { emoji, cliName } = { emoji: true, ...options };
     const lines: string[] = [];
 
     lines.push('');
@@ -343,7 +343,8 @@ export class HelpGenerator {
       lines.push('');
     }
 
-    lines.push(`Use '${cliName} ${siteName.toLowerCase()} <command> --help' for more info.`);
+    const command = cliName ? `${cliName} ${siteName.toLowerCase()}` : siteName.toLowerCase();
+    lines.push(`Use '${command} <command> --help' for more info.`);
 
     return lines.join('\n');
   }

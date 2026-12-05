@@ -56,21 +56,12 @@ export class DebugHost {
 
   constructor(options: DebugHostOptions = {}) {
     this.cliName = options.cliName || 'debug-host';
-    this.pluginDirs = options.pluginDirs || this.defaultPluginDirs();
+    this.pluginDirs = options.pluginDirs ?? [];
     this.loader = new PluginLoader({
       config: { name: this.cliName },
       storageDir: options.storageDir || join(tmpdir(), 'xcli-debug'),
       configDir: options.storageDir ? join(options.storageDir, '..') : join(tmpdir(), 'xcli-debug'),
     });
-  }
-
-  private defaultPluginDirs(): string[] {
-    const cwd = process.cwd();
-    return [
-      join(cwd, '.xcli/plugins'),
-      join(cwd, '..', '.xcli/plugins'),
-      join(process.env.HOME || '~', '.xcli/plugins'),
-    ];
   }
 
   resolvePluginPath(name: string): string | null {
@@ -112,6 +103,11 @@ export class DebugHost {
   async load<T extends CommandMap = CommandMap>(name: string): Promise<TypedPluginHandle<T>> {
     const path = this.resolvePluginPath(name);
     if (!path) {
+      if (this.pluginDirs.length === 0) {
+        throw new Error(
+          `Plugin "${name}" not found. No plugin directories configured — pass { pluginDirs: [...] } to createDebugHost().`
+        );
+      }
       const available = this.listAvailablePlugins();
       throw new Error(
         `Plugin "${name}" not found.\nSearched: ${this.pluginDirs.join(', ')}\nAvailable: ${available.join(', ')}`

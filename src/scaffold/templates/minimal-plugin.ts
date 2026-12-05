@@ -46,7 +46,7 @@ export default function (cli: XCLIAPI): void {
     handler: async (params, ctx) => {
       // params.name  ← string (inferred from z.string())
       // ctx.tips     ← TipCollector (injected by core)
-      // ctx.storage  ← StorageContext (persist to ~/.xcli/storage/)
+      // ctx.storage  ← StorageContext (persisted by the host CLI)
 
       ctx.tips.info(\`Greeting \${params.name}\`);
 
@@ -73,7 +73,7 @@ This plugin demonstrates Zod-powered type inference:
 ## Usage
 
 \`\`\`bash
-xcli {{projectName}} hello --name "Alice"
+<your-cli> {{projectName}} hello --name "Alice"
 \`\`\`
 `,
     },

@@ -6,10 +6,13 @@ const API_TIPS: Record<string, string[]> = {
     '纯 API 插件不需要 ctx.page，直接用 fetch',
   ],
   storage: [
-    'ctx.storage 数据持久化到 ~/.xcli/storage/<plugin-id>.json',
+    'ctx.storage 会持久化到磁盘，具体位置由宿主 CLI 的配置目录决定',
     '登录后用 ctx.storage.set("auth_token", token) 保存 token',
   ],
-  NOT_LOGGED_IN: ['使用 xcli <site> login 先登录', '或在 handler 中调用 site.requireLogin()'],
+  NOT_LOGGED_IN: [
+    '先用宿主 CLI 的 `<site> login` 命令登录',
+    '或在 handler 中调用 site.requireLogin()',
+  ],
   INVALID_ARGS: [
     '检查 Zod schema 是否用了 z.coerce.number() 而非 z.number()',
     'CLI 参数都是字符串，需要 coerce 转换',

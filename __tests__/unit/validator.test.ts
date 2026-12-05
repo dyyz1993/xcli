@@ -1,4 +1,8 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { mkdtempSync, rmSync } from 'fs';
+import { join } from 'path';
+import { tmpdir } from 'os';
+import { configureArchiveStore } from '../../src/session/session-archive.js';
 import {
   validateExecution,
   formatValidationReport,
@@ -15,6 +19,17 @@ function tc(overrides: Partial<ToolCallRecord> = {}): ToolCallRecord {
     ...overrides,
   };
 }
+
+let archiveDir: string;
+
+beforeEach(() => {
+  archiveDir = mkdtempSync(join(tmpdir(), 'xcli-validator-'));
+  configureArchiveStore({ archiveDir });
+});
+
+afterEach(() => {
+  rmSync(archiveDir, { recursive: true, force: true });
+});
 
 describe('validateExecution — L1 functional', () => {
   it('should pass when success=true with valid data', () => {

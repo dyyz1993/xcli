@@ -5,6 +5,35 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Removed
+
+- 已废弃的常量 `CONFIG_DIR`、`SESSION_DIR`、`DAEMON_CONFIG_PATH`、`DAEMON_SOCKET_PATH`、
+  `DEFAULT_CHROMIUM_PATH`、`DAEMON_PORT`（`src/constants.ts`）。它们把 `~/.xcli` 写死在框架里；
+  请改用 `createPaths(core.config)`、`getChromiumPath(core)`、`getDaemonPort(core)`
+- `rc-config.ts` 的 `CONFIG_FILE` 常量。请改用 `path.join(core.configDir, 'config.json')`
+- `ArchiveStoreConfig.configDirName`：归档目录只由 `archiveDir` 决定
+
+### Changed
+
+- **破坏性** 框架不再提供任何基于产品名的默认目录（`.xcli`）。所有目录由调用方显式传入，
+  未传入时能力不可用并报清楚的错误，而不是猜一个路径：
+  - `new FileSessionPersistence(baseDir)`：`baseDir` 变为必填（原默认 `~/.xcli/sessions`）
+  - 归档函数（`saveArchive` / `loadArchive` / `listArchives` / `searchArchives` /
+    `appendCommandToArchive`，以及经由 `validateExecution` 的回归校验）必须先调用
+    `configureArchiveStore({ archiveDir })`，否则抛出
+    `Archive store is not configured: call configureArchiveStore({ archiveDir }) before using archives`
+    （原默认 `~/.xcli/archives`）
+  - `createDebugHost()` 不再扫描 `./.xcli/plugins`、`../.xcli/plugins`、`~/.xcli/plugins`；
+    按名字 `load()` 需要传 `{ pluginDirs: [...] }`，否则报
+    `No plugin directories configured`。按绝对路径加载不受影响
+  - `requireLogin()` 的登录提示不再默认写 `xcli <site> login`：站点由 `createSite()` 创建时
+    使用 `core.config.name`，直接 `new SiteInstanceImpl()` 且未传第三个参数时提示为
+    `<site> login --username ...`
+  - `generateSiteHelp()` 不再默认 `cliName: 'xcli'`；未传时提示为 `Use '<site> <command> --help'`
+  - 排错提示（`generateTips`）不再出现 `~/.xcli/storage/...` 和 `xcli <site> login`
+
 ## [0.19.2] - 2026-12-05
 
 > 第一个从这个仓库发布的版本。代码与 0.19.1 相同，变化都在仓库、构建和发布上。

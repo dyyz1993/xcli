@@ -163,6 +163,22 @@ describe('Login guard - requiresLogin triggers login', () => {
   });
 });
 
+describe('Login guard - login hint has no hard-coded CLI name', () => {
+  it('should name the host CLI when one is given', async () => {
+    const site = new SiteInstanceImpl({ name: 'mysite', requiresLogin: true }, mockStorage(), 'mycli');
+    await expect(site.requireLogin()).rejects.toThrow('mycli mysite login');
+  });
+
+  it('should fall back to the site name without a CLI name or double space', async () => {
+    const site = new SiteInstanceImpl({ name: 'mysite', requiresLogin: true }, mockStorage());
+    const error = await site.requireLogin().catch((e: Error) => e);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toContain('mysite login');
+    expect((error as Error).message).not.toContain('xcli');
+    expect((error as Error).message).not.toContain('  ');
+  });
+});
+
 describe('Login guard - persistHandler', () => {
   it('should call persistHandler after login', async () => {
     const storage = mockStorage();

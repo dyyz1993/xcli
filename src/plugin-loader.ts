@@ -155,7 +155,7 @@ export class PluginLoader {
           return existing;
         }
         const pluginStorage = self.createPluginStorage(config.name);
-        const site = new SiteInstanceImpl(config, pluginStorage);
+        const site = new SiteInstanceImpl(config, pluginStorage, self.core.config.name);
         self.sites.set(config.name, site);
 
         const active = self.getActiveInstance();

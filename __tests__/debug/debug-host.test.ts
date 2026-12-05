@@ -202,6 +202,13 @@ describe('DebugHost', () => {
     );
   });
 
+  it('load() by name explains that no plugin directories are configured', async () => {
+    const host = createDebugHost();
+    await expect(host.load('anything')).rejects.toThrow(
+      'No plugin directories configured — pass { pluginDirs: [...] } to createDebugHost().'
+    );
+  });
+
   it('listAvailablePlugins returns plugin names', async () => {
     const host = createDebugHost({ pluginDirs: PLUGIN_DIRS });
     const plugins = host.listAvailablePlugins();

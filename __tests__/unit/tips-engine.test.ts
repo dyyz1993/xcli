@@ -20,6 +20,16 @@ describe('generateTips', () => {
     expect(tips[0].message).toContain('login');
   });
 
+  it('does not name any product directory or CLI in storage and login tips', () => {
+    for (const tips of [generateTips('storage write failed'), generateTips('NOT_LOGGED_IN')]) {
+      expect(tips.length).toBeGreaterThan(0);
+      for (const tip of tips) {
+        expect(tip.message).not.toContain('.xcli');
+        expect(tip.message).not.toContain('xcli ');
+      }
+    }
+  });
+
   it('matches INVALID_ARGS error', () => {
     const tips = generateTips('INVALID_ARGS: bad params');
     expect(tips.length).toBeGreaterThanOrEqual(2);
