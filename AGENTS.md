@@ -93,8 +93,9 @@ WebSocket、输出格式化、脚手架、RC 配置。任何需要插件的 CLI 
   `.github/workflows/publish.yml`，走 npm Trusted Publishing（OIDC）——**没有、也不要配 `NPM_TOKEN`**，
   也不要给 `actions/setup-node` 传 `token`。那份日志里的 `NODE_AUTH_TOKEN: XXXXX-XXXX-…` 是
   setup-node 写的占位串，不是密钥；npm 会先用 OIDC 换到的 token 覆盖它。
-- 发之前：版本号和 `CHANGELOG.md` 改好并合进 `master`；可以先手动跑一次 `publish.yml`（`dry_run`）
-  看包清单——它走不到鉴权那一步，证明不了连接。
+- 发之前：版本号和 `CHANGELOG.md` 改好并合进 `master`；**先手动跑一次 `publish.yml` 的 dry run**
+  （`package` 选 core、create-xcli 各一次，`--ref master`），读日志确认该跑的那个任务跑了、包清单对。
+  `publish.yml` 不在 PR 的 CI 里触发，改过它尤其要跑。dry run 走不到鉴权那一步，证明不了连接。
 - **推 tag 就是对外发版，必须 owner 在当前会话里明确放行。不要绕。**
 - 发之后：读 Publish 那一步的日志（成功时有一行 `Signed provenance statement`）；再从 npm 下载
   tarball 核对哈希，并像产品那样在干净目录里 `npm install` 它、按包名 import 一次。本地 `npm view`
@@ -156,6 +157,9 @@ pnpm run test:scaffold  # 要先 build、要联网；五个模板各生成一个
 ```
 
 - 四项全绿再提 PR；commit 首行 ≤ 80 字符，类型前缀（feat/fix/docs/chore/refactor/test）。
+- `.github/workflows/*.yml` 在单元测试里解析（`__tests__/unit/workflows.test.ts`）：`publish.yml` 不在
+  PR 的 CI 里跑，2026-12-05 曾带着一个以 `@` 开头、没加引号的任务名合进 `master`（YAML 不允许），每次推
+  `master` 都记一次失败的运行，直到推 tag 前核对才发现。本机装了 `actionlint`，改工作流文件时跑一下。
 - 在 worktree 里不要跑 `pnpm`：那里的 `node_modules` 是指向主检出的软链，直接用 `node_modules/.bin/<tool>`。
   - prettier / eslint 要**在 worktree 目录里**跑：从别处拿绝对路径跑，主检出的 `.gitignore` 里那行 `tmp/`
     会让 prettier 静默跳过 `/tmp` 下的所有文件，报"All matched files use Prettier code style"却什么都没查。

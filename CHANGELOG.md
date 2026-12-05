@@ -37,6 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 产物冒烟多一项：构建携带的版本等于 `package.json` 的版本。
 - `build` / `typecheck` / `lint` / `test` 都覆盖 `packages/create-xcli`；护栏测试的扫描清单加了
   `packages` 和 `pnpm-workspace.yaml`。
+- `.github/workflows/*.yml` 在单元测试里解析（`__tests__/unit/workflows.test.ts`）：`publish.yml` 曾带着
+  一个以 `@` 开头、没加引号的任务名合进 `master`，而它不在 PR 的 CI 里跑。
 
 ### 发布
 
