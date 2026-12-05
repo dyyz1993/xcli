@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 
 /**
  * Shared dependencies automatically provisioned into the plugin install
@@ -73,12 +73,16 @@ export function ensurePluginDependencies(pluginsDir: string): void {
   writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n', 'utf-8');
 
   try {
-    execSync('npm install --production --no-package-lock --no-fund --no-audit', {
-      cwd: pluginsDir,
-      stdio: 'pipe',
-      timeout: 60_000,
-      env: { ...process.env, NODE_ENV: 'production' },
-    });
+    execFileSync(
+      'npm',
+      ['install', '--production', '--no-package-lock', '--no-fund', '--no-audit'],
+      {
+        cwd: pluginsDir,
+        stdio: 'pipe',
+        timeout: 60_000,
+        env: { ...process.env, NODE_ENV: 'production' },
+      }
+    );
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.warn(`[xcli-core] Failed to install shared plugin dependencies: ${msg}`);

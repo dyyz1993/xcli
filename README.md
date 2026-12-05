@@ -158,6 +158,28 @@ the same name, `priority` decides (`'first-wins'` by default, `'last-wins'`
 to prefer the later directory). `loadFromFunction(setup)` registers commands
 without a file. Details are in [Plugin System](./docs/plugin-system.md).
 
+### Installing plugins
+
+`PluginInstaller` installs plugins into one directory from every kind of
+source alike — a git repository or a directory inside one, an npm package from
+a public or private registry, a tarball or a file over `https`, a directory on
+this machine, an entry of a static index, or a source kind the product
+registers itself:
+
+```typescript
+import { PluginInstaller } from '@dyyz1993/xcli-core';
+
+const installer = new PluginInstaller({ pluginsDir, productName: 'acme' });
+
+const plugin = await installer.install('github:acme/greet'); // or '@acme/greet', './greet', …
+await core.loader.loadPlugin(plugin.path);
+```
+
+Each install is checked and passes the access gate before it is moved into
+place, and a manifest next to the plugins records where each one came from.
+Sources, several plugins in one repository, source kinds of your own and the
+errors are in [Plugin Installer](./docs/plugin-installer.md).
+
 ### Commands and pipeline
 
 `core.run(argv)` passes the arguments through a middleware pipeline: version,
@@ -276,6 +298,7 @@ name is built from the source's `envPrefix`, for example `ACME_DAEMON_PORT` for
 
 - [Architecture](./docs/architecture.md)
 - [Plugin System](./docs/plugin-system.md)
+- [Plugin Installer](./docs/plugin-installer.md)
 - [Session Management](./docs/session-management.md)
 - [Daemon Management](./docs/daemon-management.md)
 - [WebSocket Integration](./docs/websocket.md)

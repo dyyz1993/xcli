@@ -123,7 +123,7 @@ graph LR
 **Key Files:**
 - `src/plugin-loader.ts` — Plugin loading and management
 - `src/plugin-storage.ts` — Plugin configuration storage
-- `src/plugin/` — Plugin installation system
+- `src/plugin/` — Plugin access report and installer (`src/plugin/installer/`)
 
 **Features:**
 - Hot reload with jiti TypeScript compilation
@@ -472,7 +472,7 @@ The framework provides several extension points:
 2. **Custom Scopes** — Define scope hierarchies via `ScopeRegistry`
 3. **Custom Formatters** — Implement formatter strategies
 4. **Custom Templates** — Add scaffolding templates
-5. **Custom Installers** — Add plugin installers via `PluginInstallerRegistry`
+5. **Custom Source Kinds** — Register a source kind on `PluginInstaller.sources` to get plugins from somewhere of your own
 6. **Custom Validators** — Extend validation rules
 
 ## Performance Considerations

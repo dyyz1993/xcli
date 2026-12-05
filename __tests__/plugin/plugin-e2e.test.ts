@@ -1,17 +1,15 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { resolve } from 'path';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'os';
 import { PluginLoader } from '../../src/plugin-loader.js';
-import { LocalInstaller } from '../../src/plugin/installers/local-installer.js';
-import { PluginInstallerRegistry } from '../../src/plugin/plugin-installer-registry.js';
+import { verifyPlugin } from '../../src/plugin/installer/verify.js';
 import type { Core, CoreConfig } from '../../src/core.js';
 
 let tempDir: string;
 let pluginsDir: string;
 let storageDir: string;
 let loader: PluginLoader;
-let registry: PluginInstallerRegistry;
 let tmpDirs: string[] = [];
 
 function createMockCore(): Core {
@@ -55,7 +53,7 @@ function trackTmp(dir: string): string {
 }
 
 beforeEach(() => {
-  tempDir = mkdtempSync(resolve(tmpdir(), 'mpage-e2e-test-'));
+  tempDir = mkdtempSync(resolve(tmpdir(), 'plugin-e2e-test-'));
   pluginsDir = resolve(tempDir, 'plugins');
   storageDir = resolve(tempDir, 'storage');
   mkdirSync(pluginsDir, { recursive: true });
@@ -76,7 +74,7 @@ afterEach(async () => {
 });
 
 describe('Plugin E2E: single plugin full lifecycle', () => {
-  it('install → listAll → loadPlugin → getCommand → execute handler → unmount → uninstall', async () => {
+  it('verify → loadPlugin → getCommand → execute handler → unmount', async () => {
     const pluginPath = createPluginDir(
       pluginsDir,
       'lifecycle-plugin',
@@ -96,17 +94,9 @@ describe('Plugin E2E: single plugin full lifecycle', () => {
     `
     );
 
-    const installer = new LocalInstaller(pluginsDir);
-    const installed = await installer.install(pluginPath);
-    expect(installed.id).toBe('local:lifecycle-plugin');
-    expect(installed.type).toBe('local');
-    expect(installed.path).toBe(pluginPath);
-
-    registry = new PluginInstallerRegistry({ pluginsDir });
-    const allListed = await registry.listAll();
-    const found = allListed.find((p) => p.name === 'lifecycle-plugin');
-    expect(found).toBeDefined();
-    expect(found!.id).toBe('local:lifecycle-plugin');
+    // The plugin directory sits directly in the plugins directory (no installer step).
+    expect(verifyPlugin(pluginPath).valid).toBe(true);
+    expect(readdirSync(pluginsDir)).toEqual(['lifecycle-plugin']);
 
     const core = createMockCore();
     loader = new PluginLoader(core);
@@ -147,13 +137,14 @@ describe('Plugin E2E: single plugin full lifecycle', () => {
     expect(instance.status).toBe('unloaded');
     expect(loader.getSite('lifecycle-plugin')).toBeUndefined();
 
-    await registry.uninstall('local:lifecycle-plugin');
-    expect(registry.getInstaller('local')).toBeDefined();
+    // Uninstall = removing the plugin directory; nothing else is registered.
+    rmSync(pluginPath, { recursive: true, force: true });
+    expect(existsSync(pluginPath)).toBe(false);
   });
 });
 
 describe('Plugin E2E: multiple plugins', () => {
-  it('install 2 plugins → load both → execute both → uninstall one → other unaffected', async () => {
+  it('2 plugins in the plugins directory → load both → execute both → unload one → other unaffected', async () => {
     const pluginAPath = createPluginDir(
       pluginsDir,
       'plugin-alpha',
@@ -192,17 +183,10 @@ describe('Plugin E2E: multiple plugins', () => {
     `
     );
 
-    const installer = new LocalInstaller(pluginsDir);
-    const instA = await installer.install(pluginAPath);
-    const instB = await installer.install(pluginBPath);
-    expect(instA.id).toBe('local:plugin-alpha');
-    expect(instB.id).toBe('local:plugin-beta');
-
-    registry = new PluginInstallerRegistry({ pluginsDir });
-    const listed = await registry.listAll();
-    expect(listed).toHaveLength(2);
-    const names = listed.map((p) => p.name).sort();
-    expect(names).toEqual(['plugin-alpha', 'plugin-beta']);
+    // Both plugin directories sit directly in the plugins directory (no installer step).
+    expect(readdirSync(pluginsDir).sort()).toEqual(['plugin-alpha', 'plugin-beta']);
+    expect(verifyPlugin(pluginAPath).valid).toBe(true);
+    expect(verifyPlugin(pluginBPath).valid).toBe(true);
 
     const core = createMockCore();
     loader = new PluginLoader(core);

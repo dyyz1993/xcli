@@ -1,31 +1,12 @@
-export type {
-  PluginInstallerType,
-  InstallOptions,
-  PluginInstance as InstalledPluginInstance,
-  PluginInstaller,
-} from './plugin-installer.js';
+// The plugin installer, and the parts a product may need on their own
+export * from './installer/index.js';
+export { downloadToFile } from './installer/download.js';
+export type { DownloadOptions, DownloadResult } from './installer/download.js';
 
-export { LocalInstaller } from './installers/local-installer.js';
-export { NpmInstaller } from './installers/npm-installer.js';
-export { GitInstaller } from './installers/git-installer.js';
-export { UrlInstaller } from './installers/url-installer.js';
-export { BuiltinInstaller } from './installers/builtin-installer.js';
-
-export { PluginInstallerRegistry } from './plugin-installer-registry.js';
-export type { InstallerRegistryConfig } from './plugin-installer-registry.js';
-
-// Utility functions for plugin installation
-export {
-  downloadToFile,
-  extractTarGz,
-  flattenPackageRoot,
-  verifyPlugin,
-  safeCleanup,
-} from './installers/index.js';
-export type { PluginVerifyResult, VerifyPluginOptions } from './installers/index.js';
-
-export { detectSourceType, deriveName } from './installers/detect-source.js';
-export type { SourceType } from './installers/detect-source.js';
+// Helpers kept from the earlier installers
+export { extractTarGz, flattenPackageRoot, safeCleanup } from './installer/archive.js';
+export { verifyPlugin } from './installer/verify.js';
+export type { PluginVerifyResult, VerifyPluginOptions } from './installer/verify.js';
 
 export { analyzePlugin, formatAccessReport } from './access-report.js';
 export type {

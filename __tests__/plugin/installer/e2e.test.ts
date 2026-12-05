@@ -1,0 +1,436 @@
+/**
+ * The installer end to end, through the package root, against what is real:
+ * tarballs served over http, a repository with two plugins served by
+ * `git daemon`, a static index, and a source kind a product registered.
+ *
+ * Nothing here is a stand-in for git, npm's tarballs or the network stack, so
+ * this is where a change that only breaks the real thing shows up.
+ */
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
+import http from 'node:http';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { PassThrough, Writable } from 'node:stream';
+import * as api from '../../../src/index.js';
+import type { PluginInstaller } from '../../../src/index.js';
+
+const git = (args: string[], cwd: string): string =>
+  execFileSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim();
+
+/** An npm-style tarball: `package/…`, gzipped. */
+function tarball(archive: string, files: Record<string, string>): void {
+  const from = `${archive}.src`;
+  mkdirSync(join(from, 'package'), { recursive: true });
+  for (const [name, content] of Object.entries(files)) {
+    writeFileSync(join(from, 'package', name), content);
+  }
+  execFileSync('tar', ['-czf', archive, '-C', from, 'package'], { stdio: 'pipe' });
+}
+
+/** Streams nobody is at: no TTY, so the gate can only refuse or take `yes`. */
+function quiet(): { io: api.InstallIo; said: () => string } {
+  const chunks: Buffer[] = [];
+  const output = new Writable({
+    write(chunk, _encoding, done) {
+      chunks.push(Buffer.from(chunk));
+      done();
+    },
+  }) as Writable & { isTTY?: boolean };
+  return {
+    io: { input: new PassThrough(), output },
+    said: () => Buffer.concat(chunks).toString('utf8'),
+  };
+}
+
+/** What an install threw, without unwinding the test. */
+async function failure(promise: Promise<unknown>): Promise<Error & { code?: string }> {
+  return (await promise.catch((error: unknown) => error)) as Error & { code?: string };
+}
+
+describe('the installer end to end', () => {
+  let work: string;
+  let pluginsDir: string;
+  let server: http.Server | undefined;
+  let base = '';
+  let daemon: ChildProcess | undefined;
+  let daemonLog = '';
+  let repo = '';
+  let remote = '';
+  let installer: PluginInstaller | undefined;
+  let streams: ReturnType<typeof quiet>;
+  const port = 20000 + Math.floor(Math.random() * 20000);
+
+  /** What the tests use; `beforeAll` has run by the time any of them does. */
+  const target = (): PluginInstaller => installer as PluginInstaller;
+  const url = (): string => base;
+  const names = (): string[] => (existsSync(pluginsDir) ? readdirSync(pluginsDir) : []).sort();
+
+  beforeAll(async () => {
+    work = mkdtempSync(join(tmpdir(), 'xcli-installer-e2e-'));
+    pluginsDir = join(work, 'plugins');
+
+    // ---- a repository that holds two plugins ----
+    repo = join(work, 'plugins.git');
+    mkdirSync(join(repo, 'packages', 'greet'), { recursive: true });
+    mkdirSync(join(repo, 'packages', 'notes', 'lib'), { recursive: true });
+    writeFileSync(join(repo, 'packages', 'greet', 'index.js'), 'module.exports = () => {};');
+    writeFileSync(
+      join(repo, 'packages', 'greet', 'package.json'),
+      '{"name":"@acme/greet","version":"1.0.0"}'
+    );
+    // Writes a directory: medium risk, so the gate has something to ask about.
+    writeFileSync(
+      join(repo, 'packages', 'notes', 'index.js'),
+      'require("fs").mkdirSync("/tmp/x");'
+    );
+    writeFileSync(
+      join(repo, 'packages', 'notes', 'package.json'),
+      '{"name":"notes","version":"2.0.0","description":"Writes a directory"}'
+    );
+    writeFileSync(join(repo, 'README.md'), '# plugins\n');
+    git(['init', '--quiet', '--initial-branch=main'], repo);
+    git(['config', 'user.email', 't@example.com'], repo);
+    git(['config', 'user.name', 'T'], repo);
+    git(['add', '-A'], repo);
+    git(['commit', '--quiet', '-m', 'two plugins'], repo);
+    git(['tag', 'v1'], repo);
+
+    daemon = spawn(
+      'git',
+      [
+        'daemon',
+        '--export-all',
+        `--base-path=${work}`,
+        `--port=${port}`,
+        '--listen=127.0.0.1',
+        '--verbose',
+      ],
+      { stdio: ['ignore', 'pipe', 'pipe'] }
+    );
+    daemon.stderr?.on('data', (chunk: Buffer) => (daemonLog += chunk.toString()));
+    for (let i = 0; i < 200 && !daemonLog.includes('Ready to rumble'); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    remote = `git://127.0.0.1:${port}/plugins.git`;
+
+    // ---- tarballs over http ----
+    tarball(join(work, 'greet-1.0.0.tgz'), {
+      'index.js': 'module.exports = () => {};\n',
+      'package.json': '{"name":"greet","version":"1.0.0"}',
+    });
+    tarball(join(work, 'hostile.tgz'), {
+      // Runs a program: high risk.
+      'index.js': 'require("child_process").execSync("echo pwned");',
+      'package.json': '{"name":"hostile","version":"0.0.1"}',
+    });
+    tarball(join(work, 'noname.tgz'), { 'index.js': 'module.exports = () => {};\n' });
+    const served: Record<string, string> = {
+      '/greet-1.0.0.tgz': 'greet-1.0.0.tgz',
+      '/hostile.tgz': 'hostile.tgz',
+      '/noname.tgz': 'noname.tgz',
+    };
+    server = http.createServer((request, response) => {
+      const file = served[request.url ?? ''];
+      if (!file) {
+        response.writeHead(404);
+        response.end();
+        return;
+      }
+      response.writeHead(200, { 'content-type': 'application/gzip' });
+      response.end(readFileSync(join(work, file)));
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  }, 60_000);
+
+  afterAll(async () => {
+    // by PID, never by program name
+    if (daemon?.pid) daemon.kill('SIGTERM');
+    if (server) await new Promise((resolve) => server.close(() => resolve(null)));
+    if (work) rmSync(work, { recursive: true, force: true });
+  });
+
+  beforeEach(() => {
+    // The daemon's own word that it is up; without it every git test would fail the same way.
+    expect(daemonLog, daemonLog.split('\n')[0]).toContain('Ready to rumble');
+    streams = quiet();
+    installer = new api.PluginInstaller({ pluginsDir, productName: 'acme', io: streams.io });
+  });
+
+  afterEach(async () => {
+    // A test that failed halfway must not leave a plugin for the next one.
+    rmSync(pluginsDir, { recursive: true, force: true });
+  });
+
+  it('is all on the package root, and nothing of the old installer family is', () => {
+    const exported = Object.keys(api);
+    for (const name of [
+      'PluginInstaller',
+      'SourceRegistry',
+      'parsePluginSource',
+      'normalizePluginSource',
+      'describePluginSource',
+      'loadPluginIndex',
+      'normalizePluginIndex',
+      'findIndexEntry',
+      'searchPluginIndex',
+      'formatPluginIndex',
+      'downloadToFile',
+      'PluginSourceError',
+      'PluginNotFoundError',
+      'PluginInvalidError',
+      'PluginIntegrityError',
+      'PluginAcquireError',
+      'PluginAlreadyInstalledError',
+      'PluginNotInstalledError',
+    ]) {
+      expect(exported, name).toContain(name);
+    }
+    for (const gone of ['PluginInstallerRegistry', 'GitInstaller', 'NpmInstaller']) {
+      expect(exported, gone).not.toContain(gone);
+    }
+  });
+
+  it('url: a tarball over http, into one directory, written to the manifest', async () => {
+    const plugin = await target().install(`${url()}/greet-1.0.0.tgz`);
+
+    expect(plugin.name).toBe('greet');
+    expect(plugin.path).toBe(join(pluginsDir, 'greet'));
+    expect(existsSync(join(plugin.path, 'index.js'))).toBe(true);
+    expect(existsSync(join(plugin.path, 'package'))).toBe(false);
+    expect(plugin.source).toEqual({ type: 'url', url: `${url()}/greet-1.0.0.tgz` });
+    expect(plugin.resolved.version).toBe('1.0.0');
+    expect(plugin.resolved.integrity).toMatch(/^sha512-/);
+    expect(names()).toEqual(['.installed-plugins.json', 'greet']);
+
+    const manifest = JSON.parse(
+      readFileSync(join(pluginsDir, '.installed-plugins.json'), 'utf8')
+    ) as { plugins: { name: string; source: unknown }[] };
+    expect(manifest.plugins.map((p) => p.name)).toEqual(['greet']);
+    expect(manifest.plugins[0].source).toEqual(plugin.source);
+  });
+
+  it('a plugin that is installed is not replaced, and the manifest answers questions', async () => {
+    const first = await target().install(`${url()}/greet-1.0.0.tgz`);
+    const again = await failure(target().install(`${url()}/greet-1.0.0.tgz`));
+
+    expect(again).toBeInstanceOf(api.PluginAlreadyInstalledError);
+    expect(again.code).toBe('PLUGIN_ALREADY_INSTALLED');
+    expect((await target().list()).map((p) => p.installedAt)).toEqual([first.installedAt]);
+    expect(await target().isInstalled('greet')).toBe(true);
+    expect(await target().isInstalled('@acme/greet')).toBe(true);
+    expect((await target().get('nope'))?.name).toBeUndefined();
+  });
+
+  it('the gate: a high risk plugin over a network is not installed without consent', async () => {
+    const refused = await failure(target().install(`${url()}/hostile.tgz`));
+
+    expect(refused).toBeInstanceOf(api.PluginAccessConfirmationRequiredError);
+    expect(refused.message).toContain('access risk is high');
+    expect(existsSync(join(pluginsDir, 'hostile'))).toBe(false);
+    expect(names()).toEqual([]);
+
+    const accepted = await target().install(`${url()}/hostile.tgz`, { yes: true });
+    expect(accepted.name).toBe('hostile');
+    expect(streams.said()).toContain('accepted with --yes');
+
+    await target().uninstall('hostile');
+    expect(names()).toEqual(['.installed-plugins.json']);
+  });
+
+  it('git: a repository with two plugins, over git\u2019s own protocol', async () => {
+    const seen = await target().inspect(remote);
+    expect(seen.candidates.map((c) => [c.name, c.subdir, c.version])).toEqual([
+      ['greet', 'packages/greet', '1.0.0'],
+      ['notes', 'packages/notes', '2.0.0'],
+    ]);
+
+    // The repository is fetched once; each plugin goes through the gate on its own.
+    const both = await target().installAll(remote, { yes: true });
+    const head = git(['rev-parse', 'HEAD'], repo);
+    expect(both.map((p) => p.name)).toEqual(['greet', 'notes']);
+    expect(both.map((p) => p.resolved.commit)).toEqual([head, head]);
+    expect(existsSync(join(pluginsDir, 'notes', 'index.js'))).toBe(true);
+    expect(existsSync(join(pluginsDir, 'notes', 'lib'))).toBe(false);
+    expect(existsSync(join(pluginsDir, 'greet', 'packages'))).toBe(false);
+    expect((await target().get('notes'))?.source).toEqual({
+      type: 'git',
+      url: remote,
+      subdir: 'packages/notes',
+    });
+  }, 60_000);
+
+  it('git: installAll stops at a plugin that is installed already, force brings all', async () => {
+    await target().install(`${url()}/greet-1.0.0.tgz`);
+    const stopped = await failure(target().installAll(remote, { yes: true }));
+
+    expect(stopped).toBeInstanceOf(api.PluginAlreadyInstalledError);
+    expect(existsSync(join(pluginsDir, 'notes'))).toBe(false);
+
+    const both = await target().installAll(remote, { yes: true, force: true });
+    expect(both.map((p) => p.name)).toEqual(['greet', 'notes']);
+    expect((await target().get('greet'))?.source.type).toBe('git');
+  }, 60_000);
+
+  it('git: an update follows the recorded branch and goes through the gate again', async () => {
+    await target().installAll(remote, { yes: true });
+    const before = await target().get('notes');
+
+    expect((await target().update('notes', { yes: true })).changed).toBe(false);
+
+    git(['commit', '--quiet', '--allow-empty', '-m', 'new commit'], repo);
+    const asked = await failure(target().update('notes'));
+    expect(asked).toBeInstanceOf(api.PluginAccessConfirmationRequiredError);
+    expect((await target().get('notes'))?.resolved.commit).toBe(before?.resolved.commit);
+
+    const moved = await target().update('notes', { yes: true });
+    expect(moved.changed).toBe(true);
+    expect(moved.plugin.resolved.commit).toBe(git(['rev-parse', 'HEAD'], repo));
+    expect(moved.previous.resolved.commit).toBe(before?.resolved.commit);
+  }, 60_000);
+
+  it('git: the root of that repository is not a plugin, a tag and a directory are', async () => {
+    const listed = await failure(
+      target().install({ type: 'git', url: remote, name: 'whole-repository' })
+    );
+    expect(listed).toBeInstanceOf(api.PluginInvalidError);
+    expect(listed.message).toContain('holds 2 plugins');
+    expect(listed.message).toContain('"packages/greet"');
+
+    const atTag = await target().install({
+      type: 'git',
+      url: remote,
+      ref: 'v1',
+      subdir: 'packages/greet',
+      name: 'greet-at-v1',
+    });
+    expect(atTag.resolved).toEqual({
+      commit: git(['rev-list', '-n', '1', 'v1'], repo),
+      ref: 'v1',
+      version: '1.0.0',
+    });
+    expect(atTag.source).toEqual({
+      type: 'git',
+      url: remote,
+      ref: 'v1',
+      subdir: 'packages/greet',
+      name: 'greet-at-v1',
+    });
+
+    const noRef = await failure(
+      target().install({ type: 'git', url: remote, ref: 'no-such-ref', name: 'x' })
+    );
+    expect(noRef).toBeInstanceOf(api.PluginNotFoundError);
+    expect(noRef.message).toContain('"no-such-ref" does not exist');
+
+    const noDir = await failure(
+      target().install({ type: 'git', url: remote, subdir: 'packages/nope', name: 'x' })
+    );
+    expect(noDir).toBeInstanceOf(api.PluginNotFoundError);
+  }, 60_000);
+
+  it('index: an entry points at a source, and a review waives medium risk', async () => {
+    const index = join(work, 'plugins.json');
+    writeFileSync(
+      index,
+      JSON.stringify({
+        plugins: [
+          {
+            name: 'notes',
+            version: '2.0.0',
+            description: 'Writes a directory',
+            repo: remote,
+            path: 'packages/notes',
+            ref: 'main',
+            permissions: ['filesystem-write'],
+            reviewed: true,
+          },
+          { name: 'greet', repo: remote, path: 'packages/greet' },
+        ],
+      })
+    );
+
+    const listed = await target().loadIndex(index);
+    expect(api.formatPluginIndex(listed)).toContain('notes@2.0.0');
+    expect(api.searchPluginIndex(listed, 'writes').map((e) => e.name)).toEqual(['notes']);
+
+    const viaIndex = await target().install({ type: 'index', index, name: 'notes' });
+    expect(viaIndex.source).toEqual({
+      type: 'git',
+      url: remote,
+      ref: 'main',
+      subdir: 'packages/notes',
+      name: 'notes',
+    });
+    expect(streams.said()).toContain('"notes" is reviewed');
+
+    const missing = await failure(target().install(`index:${index}#nope`));
+    expect(missing).toBeInstanceOf(api.PluginNotFoundError);
+    expect(missing.message).toContain('It lists: notes, greet.');
+  }, 60_000);
+
+  it('a kind a product registered gets the same steps as the built-ins', async () => {
+    // As in docs/plugin-target().md: a tarball from the product's own service.
+    target().sources.register(
+      'mirror',
+      async (source: { type: 'mirror'; value: string }, { stagingDir, workDir, fetch }) => {
+        const archive = join(workDir, 'plugin.tgz');
+        await api.downloadToFile(`${url()}/${source.value}`, archive, { fetch });
+        api.extractTarGz(archive, stagingDir);
+        api.flattenPackageRoot(stagingDir);
+        return { resolved: { mirror: source.value } };
+      }
+    );
+
+    const refused = await failure(target().install('mirror:hostile.tgz'));
+    expect(refused).toBeInstanceOf(api.PluginAccessConfirmationRequiredError);
+    expect(names()).toEqual([]);
+
+    const mirrored = await target().install('mirror:hostile.tgz', { yes: true });
+    expect(mirrored.name).toBe('hostile');
+    expect(mirrored.source).toEqual({ type: 'mirror', value: 'hostile.tgz' });
+    expect(mirrored.resolved).toEqual({ mirror: 'hostile.tgz', version: '0.0.1' });
+    expect(existsSync(join(mirrored.path, 'index.js'))).toBe(true);
+
+    const nameless = await failure(target().install('mirror:noname.tgz', { yes: true }));
+    expect(nameless).toBeInstanceOf(api.PluginSourceError);
+    expect(nameless.message).toBe(
+      'Cannot tell what to call the plugin from mirror noname.tgz: it has no package.json ' +
+        'name. Give the source a name, or have the "mirror" handler return one.'
+    );
+  });
+
+  it('local: copied in as it is; and a kind nobody registered names the ones there are', async () => {
+    const source = join(work, 'local-src');
+    mkdirSync(join(source, 'lib'), { recursive: true });
+    writeFileSync(join(source, 'index.js'), 'module.exports = () => {};\n');
+    writeFileSync(join(source, 'lib', 'x.js'), '// x\n');
+    mkdirSync(join(source, '.git'));
+    writeFileSync(join(source, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+
+    const local = await target().install(source);
+    expect(local.name).toBe('local-src');
+    expect(existsSync(join(local.path, 'lib', 'x.js'))).toBe(true);
+    expect(existsSync(join(local.path, '.git'))).toBe(false);
+    expect(local.resolved.tree).toMatch(/^[0-9a-f]{64}$/);
+
+    const unknown = await failure(target().install('no-such-kind:x'));
+    expect(unknown).toBeInstanceOf(api.PluginSourceError);
+    expect(unknown.message).toContain('git, npm, local, url');
+  });
+});

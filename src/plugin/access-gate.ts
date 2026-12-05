@@ -10,8 +10,9 @@
  *   - a local directory is code the user has in front of them: disclosed, not asked
  *   - a reviewed listing that is merely medium risk: disclosed, not asked
  *
- * The gate runs inside the installer, after the files are in place and verified
- * and before anything loads the plugin, so every entry point passes through it.
+ * The gate runs inside the installer, after the files are downloaded and
+ * verified and before they are moved into the plugins directory, so every
+ * source kind passes through it and a declined plugin never lands.
  */
 import { createInterface } from 'node:readline/promises';
 import { analyzePlugin, formatAccessReport, type PluginAccessReport } from './access-report.js';
