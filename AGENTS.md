@@ -9,8 +9,9 @@ WebSocket、输出格式化、脚手架、RC 配置。任何需要插件的 CLI 
 
 - 2026-12-05 从 `dyyz1993/mpage` 的 `packages/core` 用 `git subtree split` 剥离成独立仓库，历史保留（75 个提交）。
 - **npm 包名不变**：仍是 `@dyyz1993/xcli-core`，只搬仓库位置。
-- 版本：0.19.x 是剥离时的状态。0.20.0 起目录全部由调用方传入、安装器只有这一份实现——本手册描述的
-  就是这个状态，做了什么见 `CHANGELOG.md` 的 0.20.0 一节。
+- 版本：0.19.x 是剥离时的状态（`0.19.2` 是本仓库发的第一个版本，2026-12-05，代码同 0.19.1）。
+  **`0.20.0` 已于同日发布**：目录全部由调用方传入、安装器只有这一份实现——本手册描述的就是这个
+  状态，做了什么见 `CHANGELOG.md` 的 0.20.0 一节。
 
 ## 1. 铁律（owner 定调；带引号的是原话）
 
@@ -71,17 +72,23 @@ WebSocket、输出格式化、脚手架、RC 配置。任何需要插件的 CLI 
 - 发版：`.github/workflows/publish.yml`，推 `v<版本号>` tag 触发，tag 必须等于 `package.json` 的版本。
   走 npm Trusted Publishing（OIDC），**没有、也不要配 `NPM_TOKEN`**。
 
-### ④ 发版 — 剩这一件，由 owner 决定
+### ④ 发版 — 已做；以后怎么发
 
-- 顺序：`dyyz1993/mpage` 先停发这个包（它的 `publish.yml` 去掉发 core 的那一步）→ 本仓库再发。
-  **已停发**：`dyyz1993/mpage#71` 于 2026-12-05 合进 mpage 的 `master`（`6f6a54e`）。
+- **已发布**（2026-12-05，都带 provenance）：`0.19.2`，tag `v0.19.2` 打在 `c1dbad8`（#18 的合并提交；
+  代码同 npm 上的 0.19.1，`dist/index.js` 逐字节相同）——它验证了 npm 的 Trusted Publisher 连接；
+  `0.20.0`，tag `v0.20.0` 打在 `eff70c1`。`dyyz1993/mpage` 已先停发这个包
+  （`dyyz1993/mpage#71`，`6f6a54e`）。
+- 发一个版本 = 推 `v<版本号>` tag，tag 必须指向 `package.json` 里正是这个版本的提交。它触发
+  `.github/workflows/publish.yml`，走 npm Trusted Publishing（OIDC）——**没有、也不要配 `NPM_TOKEN`**，
+  也不要给 `actions/setup-node` 传 `token`。那份日志里的 `NODE_AUTH_TOKEN: XXXXX-XXXX-…` 是
+  setup-node 写的占位串，不是密钥；npm 会先用 OIDC 换到的 token 覆盖它。
+- 发之前：版本号和 `CHANGELOG.md` 改好并合进 `master`；可以先手动跑一次 `publish.yml`（`dry_run`）
+  看包清单——它走不到鉴权那一步，证明不了连接。
 - **推 tag 就是对外发版，必须 owner 在当前会话里明确放行。不要绕。**
-- npm 上的 Trusted Publisher 连接要在 **2026-12-07 07:24 UTC** 前由 `publish.yml` 成功发布一次，
-  否则作废、要重新注册。（第一次发布成功后把这一条删掉。）
-- 发任何版本之前先核对：要发的树必须包含 npm 上现有版本已有的东西。npm 的 0.19.1 带着放宽后的
-  handler 返回和 host context 成员，它们在本仓库的 PR #4 里；0.19.2 的树是 #18 合进 `master` 的
-  那个提交（`c1dbad8`，含 #4 和 #14）。tag 必须等于它所指提交里 `package.json` 的版本：
-  `v0.19.2` 打在 `c1dbad8`，`v0.20.0` 打在 `master` 上版本为 0.20.0 的提交。
+- 发之后：读 Publish 那一步的日志（成功时有一行 `Signed provenance statement`）；再从 npm 下载
+  tarball 核对哈希，并像产品那样在干净目录里 `npm install` 它、按包名 import 一次。本地 `npm view`
+  可能有缓存，以 registry 为准（`curl -s https://registry.npmjs.org/@dyyz1993%2fxcli-core`）。
+- 发任何版本之前先核对：要发的树必须包含 npm 上现有版本已有的东西。
 - mpage 是另一个仓库：停发 core 的那一个 PR 已经合了，此外这里不动它——除非 owner 明确要求
   （归档、把 `create-xcli` 搬过来，都是 owner 还没定的事）。
 
