@@ -352,6 +352,54 @@ site.command('search', {
 
 ## Plugin Loading
 
+### What a plugin can import
+
+A plugin is loaded from its own directory, and Node looks its imports up from
+there upwards — where neither the framework nor `zod` is. The framework makes
+both available, and downloads nothing for it:
+
+- **The framework, by name.** `import { fail, ok } from '@dyyz1993/xcli-core'`
+  is the framework that is already running, not a second copy, whatever
+  directory the plugin is in. A TypeScript plugin is handed it in memory; a
+  JavaScript plugin resolves it through the plugins directory.
+- **`zod`, and the rest the framework runs with.** Installing a plugin puts
+  `node_modules/<package>` links in the plugins directory — to the framework
+  and to the packages it depends on, as this process resolved them. A
+  JavaScript plugin, `import { z } from 'zod'` in an ESM file or
+  `require('zod')` in a CommonJS one, resolves them the ordinary way from
+  there.
+
+The installer puts the links there ([Plugin Installer](./plugin-installer.md)).
+Loading from a plugins directory keeps the links that are there pointing at the
+framework it runs — a product upgrade moves the framework — and adds none: a
+directory without links is left as it is. A real directory of the same name is
+never replaced, so what a product or npm put next to the plugins stands.
+`linkPluginRuntime(dirs)` does the same on request.
+
+Anything else a plugin imports is its own to bring, in its files or in its own
+`node_modules`, or the product's to provide.
+
+If your product publishes a package for the API — one that re-exports the
+framework for plugins to import under the product's name — say so:
+
+```typescript
+import { Core } from '@dyyz1993/xcli-core';
+
+const core = new Core({
+  name: 'acme',
+  version: '1.0.0',
+  description: 'Acme command line tool',
+  configDirName: '.acme',
+  envPrefix: 'ACME',
+  pluginDirs: [pluginsDir],
+  pluginPackageName: '@acme/cli-sdk',
+});
+```
+
+`import { fail } from '@acme/cli-sdk'` in a plugin is then the same running
+framework, and `'@dyyz1993/xcli-core'` keeps working. `createDebugHost()` takes
+`pluginPackageName` too.
+
 ### Loading Order
 
 The framework has **no default plugin directories**: it never scans a path on

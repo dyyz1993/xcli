@@ -6,7 +6,7 @@
  * Nothing here is a stand-in for git, npm's tarballs or the network stack, so
  * this is where a change that only breaks the real thing shows up.
  */
-import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import http from 'node:http';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import {
@@ -79,6 +79,8 @@ describe('the installer end to end', () => {
   const target = (): PluginInstaller => installer as PluginInstaller;
   const url = (): string => base;
   const names = (): string[] => (existsSync(pluginsDir) ? readdirSync(pluginsDir) : []).sort();
+  /** Plugins and the manifest; `node_modules`, which is there once anything was installed, is not a plugin. */
+  const plugins = (): string[] => names().filter((name) => name !== 'node_modules');
 
   beforeAll(async () => {
     work = mkdtempSync(join(tmpdir(), 'xcli-installer-e2e-'));
@@ -216,7 +218,7 @@ describe('the installer end to end', () => {
     expect(plugin.source).toEqual({ type: 'url', url: `${url()}/greet-1.0.0.tgz` });
     expect(plugin.resolved.version).toBe('1.0.0');
     expect(plugin.resolved.integrity).toMatch(/^sha512-/);
-    expect(names()).toEqual(['.installed-plugins.json', 'greet']);
+    expect(plugins()).toEqual(['.installed-plugins.json', 'greet']);
 
     const manifest = JSON.parse(
       readFileSync(join(pluginsDir, '.installed-plugins.json'), 'utf8')
@@ -243,14 +245,14 @@ describe('the installer end to end', () => {
     expect(refused).toBeInstanceOf(api.PluginAccessConfirmationRequiredError);
     expect(refused.message).toContain('access risk is high');
     expect(existsSync(join(pluginsDir, 'hostile'))).toBe(false);
-    expect(names()).toEqual([]);
+    expect(plugins()).toEqual([]);
 
     const accepted = await target().install(`${url()}/hostile.tgz`, { yes: true });
     expect(accepted.name).toBe('hostile');
     expect(streams.said()).toContain('accepted with --yes');
 
     await target().uninstall('hostile');
-    expect(names()).toEqual(['.installed-plugins.json']);
+    expect(plugins()).toEqual(['.installed-plugins.json']);
   });
 
   it('git: a repository with two plugins, over git\u2019s own protocol', async () => {
@@ -399,7 +401,7 @@ describe('the installer end to end', () => {
 
     const refused = await failure(target().install('mirror:hostile.tgz'));
     expect(refused).toBeInstanceOf(api.PluginAccessConfirmationRequiredError);
-    expect(names()).toEqual([]);
+    expect(plugins()).toEqual([]);
 
     const mirrored = await target().install('mirror:hostile.tgz', { yes: true });
     expect(mirrored.name).toBe('hostile');
@@ -432,5 +434,61 @@ describe('the installer end to end', () => {
     const unknown = await failure(target().install('no-such-kind:x'));
     expect(unknown).toBeInstanceOf(api.PluginSourceError);
     expect(unknown.message).toContain('git, npm, local, url');
+  });
+
+  it('installed, then loaded and run: the flow the README shows', async () => {
+    // A plugin as the scaffold writes it, plus a runtime import of the framework.
+    const source = join(work, 'scaffolded');
+    mkdirSync(source);
+    writeFileSync(
+      join(source, 'index.ts'),
+      `import type { XCLIAPI } from '@dyyz1993/xcli-core';
+import { fail } from '@dyyz1993/xcli-core';
+import { z } from 'zod/v4';
+
+export default function (cli: XCLIAPI): void {
+  const site = cli.createSite({ name: 'greet' });
+  site.command('hello', {
+    description: 'Say hello',
+    parameters: z.object({ name: z.string().default('World') }),
+    handler: async (params) =>
+      params.name === 'nobody' ? fail('nobody to greet') : { message: \`Hello, \${params.name}!\` },
+  });
+}
+`
+    );
+    writeFileSync(join(source, 'package.json'), '{"name":"@acme/greet","version":"1.0.0"}');
+    // The product's own storage goes to the test's home, not to the real one.
+    vi.stubEnv('HOME', join(work, 'home'));
+
+    const installed = await target().install(source);
+    expect(installed.path).toBe(join(pluginsDir, 'greet'));
+    expect(existsSync(join(pluginsDir, 'node_modules', 'zod'))).toBe(true);
+    expect(installed.warnings).not.toContainEqual(expect.stringContaining('Could not link'));
+
+    const core = new api.Core({
+      name: 'acme',
+      version: '1.0.0',
+      description: 'Acme command line tool',
+      configDirName: '.acme-test',
+      envPrefix: 'ACME_TEST',
+      pluginDirs: [pluginsDir],
+    });
+    const scanned = await core.loader.scanAndLoad([pluginsDir]);
+    expect(scanned.failed.map((f) => f.error)).toEqual([]);
+    expect(scanned.loaded).toEqual([join(pluginsDir, 'greet', 'index.ts')]);
+
+    const said: string[] = [];
+    const log = console.log;
+    console.log = (...parts: unknown[]) => said.push(parts.map(String).join(' '));
+    let code = -1;
+    try {
+      code = await core.run(['hello', '--name', 'Ada']);
+    } finally {
+      console.log = log;
+      vi.unstubAllEnvs();
+    }
+    expect(code).toBe(0);
+    expect(said.join('\n')).toContain('Hello, Ada!');
   });
 });

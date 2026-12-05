@@ -16,6 +16,8 @@ export interface DebugHostOptions {
   cliName?: string;
   storageDir?: string;
   pluginDirs?: string[];
+  /** the product's own package for the API, for plugins that import it under that name */
+  pluginPackageName?: string;
 }
 
 export interface ExecContext {
@@ -58,7 +60,11 @@ export class DebugHost {
     this.cliName = options.cliName || 'debug-host';
     this.pluginDirs = options.pluginDirs ?? [];
     this.loader = new PluginLoader({
-      config: { name: this.cliName },
+      config: {
+        name: this.cliName,
+        pluginPackageName: options.pluginPackageName,
+        pluginDirs: this.pluginDirs,
+      },
       storageDir: options.storageDir || join(tmpdir(), 'xcli-debug'),
       configDir: options.storageDir ? join(options.storageDir, '..') : join(tmpdir(), 'xcli-debug'),
     });
