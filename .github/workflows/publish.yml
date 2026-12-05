@@ -1,9 +1,15 @@
 # Publishes @dyyz1993/xcli-core to npm when a `v<version>` tag is pushed.
 #
-# Before the first tag is pushed (AGENTS.md §2 ④):
-#   1. mpage must have stopped publishing this package, and
-#   2. the NPM_TOKEN secret must be configured on this repository.
-# This file publishes nothing on its own.
+# No token: npm trusts this repository over OIDC. The package's Trusted
+# Publisher connection on npm names three things, and this file has to match
+# them exactly, or npm answers `403 … OIDC permission denied for this action`:
+#   - the workflow file name, `publish.yml`;
+#   - no `environment:` on the job;
+#   - `id-token: write` for the job, and Node 24, whose npm does trusted publishing.
+#
+# Before the first tag is pushed (AGENTS.md §2 ④), mpage must have stopped
+# publishing this package. This file publishes nothing on its own; to see what
+# a publish would upload without uploading, run it by hand with dry_run.
 name: Publish
 
 on:
@@ -23,15 +29,21 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
     steps:
       - uses: actions/checkout@v6
 
       # The pnpm version comes from "packageManager" in package.json.
       - uses: pnpm/action-setup@v6
 
+      # Node 24 for its npm, which does trusted publishing. The registry is
+      # set the way npm's own example sets it. No token is written anywhere:
+      # none is passed.
       - uses: actions/setup-node@v6
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
           registry-url: https://registry.npmjs.org/
 
@@ -54,7 +66,8 @@ jobs:
             exit 1
           fi
 
+      # Nothing is passed for authentication: the npm CLI obtains a short-lived
+      # token from npm with the OIDC token of this job. The registry is the one
+      # written above; the package's own publishConfig says the same.
       - name: Publish
         run: npm publish --access public ${{ inputs.dry_run && '--dry-run' || '' }}
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
