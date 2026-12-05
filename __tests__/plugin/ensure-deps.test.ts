@@ -177,7 +177,7 @@ describe('ensurePluginDependencies', () => {
     // The description must not name a specific host project so that
     // the function is reusable from xcli-core in any consumer.
     expect(pkg.description).toBeDefined();
-    expect(pkg.description?.toLowerCase()).not.toMatch(/xbrowser/);
+    expect(pkg.description?.toLowerCase()).not.toMatch(/browser|mpage|xpage/i);
   });
 });
 

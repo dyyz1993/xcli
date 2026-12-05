@@ -22,7 +22,7 @@ export interface VerifyPluginOptions {
   /**
    * package.json 内 metadata 字段名。
    * - 默认 `'xcli'`：通用消费者无需配置
-   * - 消费者可显式传入自定义字段名（如 xbrowser 传 `'xbrowser'`）
+   * - 使用自定义字段名的产品，传自己的字段名即可
    */
   metadataField?: string;
 }
@@ -95,7 +95,7 @@ export function flattenPackageRoot(targetDir: string): void {
  *
  * 消费者可通过 `options.metadataField` 自定义字段名：
  * - 通用消费者：默认 `'xcli'`
- * - xbrowser：传 `'xbrowser'` 以兼容现有插件
+ * - 已有自己的字段名的产品：传该字段名，兼容现有插件
  */
 export function verifyPlugin(dir: string, options: VerifyPluginOptions = {}): PluginVerifyResult {
   const metadataField = options.metadataField ?? 'xcli';

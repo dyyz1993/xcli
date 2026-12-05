@@ -267,7 +267,6 @@ core.start();
 ## Related Projects
 
 - **@dyyz1993/xpage** — Browser automation engine
-- **@dyyz1993/xbrowser** — Browser automation CLI (built on xcli-core)
 - **create-xcli** — Project scaffolding tool
 
 ## Development

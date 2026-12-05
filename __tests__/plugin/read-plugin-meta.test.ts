@@ -36,23 +36,23 @@ describe('readPluginMeta', () => {
     expect(meta?.commands).toEqual(['a', 'b']);
   });
 
-  it('reads from xbrowser field when metadataField is "xbrowser"', () => {
-    const dir = join(tempDir, 'xbrowser-style');
+  it('reads from acme field when metadataField is "acme"', () => {
+    const dir = join(tempDir, 'acme-style');
     mkdirSync(dir, { recursive: true });
     writePkgJson(dir, {
-      name: '@xbrowser/example',
+      name: '@acme/example',
       version: '2.0.0',
-      xbrowser: {
+      acme: {
         author: 'someone',
         commands: ['scrape', 'verify'],
         site: 'https://example.com',
       },
     });
 
-    const meta = readPluginMeta(dir, { metadataField: 'xbrowser' });
+    const meta = readPluginMeta(dir, { metadataField: 'acme' });
 
     expect(meta).not.toBeNull();
-    expect(meta?.name).toBe('@xbrowser/example'); // falls back to top-level name
+    expect(meta?.name).toBe('@acme/example'); // falls back to top-level name
     expect(meta?.version).toBe('2.0.0');
     expect(meta?.commands).toEqual(['scrape', 'verify']);
   });
@@ -62,10 +62,10 @@ describe('readPluginMeta', () => {
     mkdirSync(dir, { recursive: true });
     writePkgJson(dir, {
       name: 'fallback-name',
-      xbrowser: { commands: ['x'] }, // no name field inside
+      acme: { commands: ['x'] }, // no name field inside
     });
 
-    const meta = readPluginMeta(dir, { metadataField: 'xbrowser' });
+    const meta = readPluginMeta(dir, { metadataField: 'acme' });
 
     expect(meta?.name).toBe('fallback-name');
     expect(meta?.commands).toEqual(['x']);

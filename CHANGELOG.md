@@ -105,7 +105,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
-- 显式 `session open` 命令（改为 `--session` 隐式自动创建，仅影响 xbrowser）
+- 显式 `session open` 命令（改为 `--session` 隐式自动创建，仅影响调用过它的下游）
 
 ## [0.7.5] - 2026-05-15
 

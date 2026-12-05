@@ -274,16 +274,16 @@ describe('verifyPlugin', () => {
     });
 
     it('checks the custom metadataField when provided', () => {
-      const dir = join(tempDir, 'xbrowser-style');
+      const dir = join(tempDir, 'acme-style');
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, 'index.ts'), '// entry', 'utf-8');
-      // package.json with only `xbrowser` field (no `xcli`)
+      // package.json with only `acme` field (no `xcli`)
       writeFileSync(
         join(dir, 'package.json'),
         JSON.stringify({
-          name: '@xbrowser/example',
+          name: '@acme/example',
           version: '1.0.0',
-          xbrowser: {
+          acme: {
             author: 'someone',
             commands: ['scrape'],
             site: 'https://example.com',
@@ -295,9 +295,9 @@ describe('verifyPlugin', () => {
       const defaultResult = verifyPlugin(dir);
       expect(defaultResult.warnings).toContain('No xcli metadata in package.json');
 
-      // Custom call passes silently because xbrowser is present
-      const customResult = verifyPlugin(dir, { metadataField: 'xbrowser' });
-      expect(customResult.warnings ?? []).not.toContain('No xbrowser metadata in package.json');
+      // Custom call passes silently because acme is present
+      const customResult = verifyPlugin(dir, { metadataField: 'acme' });
+      expect(customResult.warnings ?? []).not.toContain('No acme metadata in package.json');
     });
 
     it('warns with the custom field name when missing', () => {
@@ -306,9 +306,9 @@ describe('verifyPlugin', () => {
       writeFileSync(join(dir, 'index.ts'), '// entry', 'utf-8');
       writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'p', xcli: { name: 'p' } }));
 
-      const result = verifyPlugin(dir, { metadataField: 'xbrowser' });
+      const result = verifyPlugin(dir, { metadataField: 'acme' });
 
-      expect(result.warnings).toContain('No xbrowser metadata in package.json');
+      expect(result.warnings).toContain('No acme metadata in package.json');
     });
   });
 });
