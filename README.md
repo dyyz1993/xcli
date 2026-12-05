@@ -1,23 +1,21 @@
 # @dyyz1993/xcli-core
 
-A powerful, domain-agnostic framework for building plugin-based CLI applications.
+A domain-agnostic framework for building plugin-based CLI applications.
 
 [![npm version](https://img.shields.io/npm/v/@dyyz1993/xcli-core.svg)](https://www.npmjs.com/package/@dyyz1993/xcli-core)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-## Overview
+## What it provides
 
-`@dyyz1993/xcli-core` is a comprehensive CLI framework that provides:
-
-- **Plugin System** — Extensible plugin architecture with jiti-powered TypeScript loading
-- **Command Registration** — Zod-powered parameter validation and command registration
-- **Scope Management** — Hierarchical scope system for command execution context
-- **Session Management** — Built-in session handling with persistence
-- **Daemon Mode** — Long-running background processes with worker pools
-- **WebSocket Support** — Real-time communication via WebSocket server/client
-- **Output Formatting** — Unified output in text, JSON, or YAML formats
-- **Scaffolding** — Template-based project and plugin generation
-- **Configuration Management** — RC file configuration with environment variable support
+- **Plugin system** — plugins are TypeScript or JavaScript modules, loaded directly with [jiti](https://github.com/unjs/jiti)
+- **Command registration** — Zod schemas validate parameters and results
+- **Scope** — named scopes with a guard and context injection that run before a handler
+- **Session** — session store, manager and pluggable persistence
+- **Daemon** — a detached host process with worker pools and RPC
+- **WebSocket** — server and client for real-time communication
+- **Output formatting** — text, JSON and YAML from one result value
+- **Scaffolding** — file templates with variables
+- **RC configuration** — `config.json` with environment variable overrides
 
 ## Installation
 
@@ -25,496 +23,279 @@ A powerful, domain-agnostic framework for building plugin-based CLI applications
 npm install @dyyz1993/xcli-core
 ```
 
-Requires Node.js >= 18.0.0.
+Requires Node.js 20 or newer.
 
-## Core Concepts
+## Minimal example
 
-### 1. Core Framework
+The CLI entry point creates a `Core`, loads plugins from the directories it
+chooses, and runs the command line through the built-in middleware pipeline.
 
-The `Core` class is the entry point for your CLI application:
+```typescript
+import os from 'node:os';
+import path from 'node:path';
+import { Core } from '@dyyz1993/xcli-core';
+
+const pluginDirs = [path.join(os.homedir(), '.acme', 'plugins')];
+
+const core = new Core({
+  name: 'acme',
+  version: '1.0.0',
+  description: 'Acme command line tool',
+  configDirName: '.acme',
+  envPrefix: 'ACME',
+  pluginDirs,
+});
+
+await core.loader.scanAndLoad(pluginDirs);
+
+process.exitCode = await core.run(process.argv.slice(2));
+```
+
+A plugin is a module whose default export receives the plugin API. Each
+directory is scanned for sub-directories with an `index.ts` or `index.js`, and
+for loose `.ts` / `.js` files.
+
+```typescript
+import { ok } from '@dyyz1993/xcli-core';
+import type { XCLIAPI } from '@dyyz1993/xcli-core';
+import { z } from 'zod/v4';
+
+export default function (cli: XCLIAPI): void {
+  const site = cli.createSite({ name: 'hello' });
+
+  site.command('greet', {
+    description: 'Greet someone',
+    scope: 'resource',
+    parameters: z.object({ name: z.string().default('World') }),
+    result: z.object({ message: z.string() }),
+    handler: async (params) => ok({ message: `Hello, ${params.name}!` }),
+  });
+}
+```
+
+```text
+$ acme greet --name Ada
+message: Hello, Ada!
+$ acme greet --name Ada --json
+{
+  "message": "Hello, Ada!"
+}
+```
+
+Handlers return a `CommandResult` built with `ok()` or `fail()`; `--json` and
+`--yaml` switch the output format.
+
+To call plugin commands from code instead of a shell, use a debug host. It
+scans nothing unless `pluginDirs` is given.
+
+```typescript
+import os from 'node:os';
+import path from 'node:path';
+import { createDebugHost } from '@dyyz1993/xcli-core';
+
+const host = createDebugHost({
+  cliName: 'acme',
+  pluginDirs: [path.join(os.homedir(), '.acme', 'plugins')],
+});
+
+const hello = await host.load<{ greet: { params: { name?: string }; result: unknown } }>(
+  'hello'
+);
+const result = await hello.exec('greet', { name: 'Ada' });
+```
+
+## Directories are passed in by the caller
+
+The framework ships no default directory. It does not derive one from its own
+name, and it never guesses a path: when a directory is not supplied, the
+capability is unavailable and says so.
+
+- `CoreConfig.configDirName` is required. `Core` derives `configDir`,
+  `sessionDir` and `storageDir` from it, and `createPaths(config)` returns the
+  same paths.
+- `pluginDirs` is the caller's list. `createDebugHost()` without `pluginDirs`
+  scans nothing, and loading a plugin by name then throws; loading by absolute
+  path still works.
+- `new FileSessionPersistence(baseDir)` throws without `baseDir`.
+- Archive functions (`saveArchive`, `loadArchive`, `listArchives`,
+  `searchArchives`, `diffArchives`, `appendCommandToArchive`) throw until
+  `configureArchiveStore({ archiveDir })` has been called.
+- Daemon functions take a `configDir`; RC configuration functions take a
+  `{ configDir, envPrefix? }` source.
+
+```typescript
+import os from 'node:os';
+import path from 'node:path';
+import {
+  configureArchiveStore,
+  FileSessionPersistence,
+  SessionManager,
+} from '@dyyz1993/xcli-core';
+
+const configDir = path.join(os.homedir(), '.acme');
+
+const manager = new SessionManager().setPersistence(
+  new FileSessionPersistence(path.join(configDir, 'sessions'))
+);
+configureArchiveStore({ archiveDir: path.join(configDir, 'archives') });
+```
+
+## Core concepts
+
+### Plugin system
+
+A plugin's default export is a function that receives an `XCLIAPI`. The API
+creates a site with `createSite(config)`, registers commands with
+`site.command(name, config)` or nested groups with `site.group(name)`, and
+exposes `registerCommand`, `registerFlag`, `registerTool`, `overrideTool`,
+`onLoad`, `onUnload` and `onEvent`. The plugin also owns login and logout
+handlers (`site.login`, `site.logout`).
+
+`PluginLoader` loads `.ts` files with jiti and `.js` files with a dynamic
+import. `scanAndLoad(dirs, options?)` scans the directories in order and
+returns `{ loaded, failed, skipped }`; when two directories hold a plugin with
+the same name, `priority` decides (`'first-wins'` by default, `'last-wins'`
+to prefer the later directory). `loadFromFunction(setup)` registers commands
+without a file. Details are in [Plugin System](./docs/plugin-system.md).
+
+### Commands and pipeline
+
+`core.run(argv)` passes the arguments through a middleware pipeline: version,
+help, command resolution, parameter parsing, context build, scope guard, login
+guard, hooks, handler and result. `core.use(middleware)` inserts a middleware
+before the handler, `core.extendContext(extender)` adds members to every
+`CommandContext`, and `core.registerHooks({ beforeCommand, afterCommand })`
+runs code around handlers. `parseArgs`, `coerceCliArgs` and `buildInputSchema`
+are exported for hosts that parse arguments themselves.
+
+### Scope
+
+`core.registerScope(definition)` registers a `ScopeDefinition`. A command's
+`scope` names such a definition. Before the handler runs, the definition's
+`guard` is called; if it returns a string, the command is rejected with that
+message. Whatever `inject` returns is merged into the command context.
 
 ```typescript
 import { Core } from '@dyyz1993/xcli-core';
 
 const core = new Core({
-  name: 'mycli',
+  name: 'acme',
   version: '1.0.0',
-  description: 'My CLI tool',
+  description: 'Acme command line tool',
+  configDirName: '.acme',
+  envPrefix: 'ACME',
+  pluginDirs: [],
 });
 
-core.start();
-```
-
-### 2. Plugin System
-
-Create plugins with TypeScript support:
-
-```typescript
-import type { XCLIAPI } from '@dyyz1993/xcli-core';
-import { z } from 'zod';
-
-export default function (xcli: XCLIAPI): void {
-  const site = xcli.createSite({
-    name: 'my-plugin',
-    url: 'https://example.com',
-  });
-
-  site.command('hello', {
-    description: 'Say hello',
-    parameters: z.object({
-      name: z.string().default('World'),
-    }),
-    handler: async (params, ctx) => {
-      return {
-        ok: true,
-        message: `Hello, ${params.name}!`,
-      };
-    },
-  });
-}
-```
-
-### 3. Scope Management
-
-Define hierarchical scopes for command execution:
-
-```typescript
-import { ScopeRegistry } from '@dyyz1993/xcli-core';
-
-const scopeRegistry = new ScopeRegistry([
-  { name: 'project', order: 0 },
-  { name: 'browser', order: 1 },
-  { name: 'page', order: 2 },
-  { name: 'element', order: 3 },
-]);
-```
-
-### 4. Session Management
-
-Built-in session handling with persistence:
-
-```typescript
-import { createSessionMeta, sessions, clearAllSessions } from '@dyyz1993/xcli-core';
-
-// Create session
-const meta = createSessionMeta('default', { url: 'https://example.com' });
-sessions.set('default', meta);
-
-// List sessions
-const allSessions = listSessions();
-
-// Clear all sessions
-clearAllSessions();
-```
-
-### 5. Daemon Mode
-
-Run background processes with worker management:
-
-```typescript
-import { startDaemon, isDaemonRunning, getDaemonStatus } from '@dyyz1993/xcli-core';
-
-// Start daemon
-await startDaemon({
-  port: 9222,
-  workerCount: 3,
+core.registerScope({
+  name: 'resource',
+  description: 'Operations on one resource',
+  levels: [
+    { name: 'org', description: 'Organization level', order: 0 },
+    { name: 'project', description: 'Project level', order: 1 },
+    { name: 'resource', description: 'Resource level', order: 2 },
+  ],
+  guard: (ctx) => (ctx.cwd === '/' ? 'Not inside a project' : null),
 });
-
-// Check status
-if (isDaemonRunning()) {
-  const status = getDaemonStatus();
-  console.log('Daemon is running:', status);
-}
-
-// Stop daemon
-await stopDaemon();
 ```
 
-### 6. WebSocket Support
+`ScopeRegistry` is also exported on its own for hosts that track scoped
+commands without a `Core`.
 
-Real-time communication for interactive features:
+### Session
+
+`SessionManager` keeps sessions in memory, with optional persistence
+(`setPersistence`) and lifecycle hooks (`setLifecycle`). `createSession(name,
+config)` throws when the name exists; `findOrRestore(name)` falls back to the
+persistence adapter. `SessionPersistence` is an interface, so hosts can supply
+their own backend. The module-level store (`sessions`, `createSessionMeta`,
+`findSession`, `listSessions`, `removeSession`, `getSession`,
+`clearAllSessions`) is in-memory only. See [Session Management](./docs/session-management.md).
+
+### Daemon
+
+`startDaemon({ configDir, workerEntryPath })` spawns a detached Node process
+running the worker entry with `--daemon`, and resolves to `{ port, pid }`. The
+entry calls `runDaemonHost(config)` on the daemon side and defines the worker
+entry point (`init`, `execute`, `destroy`). `isDaemonRunning(config)`,
+`getDaemonStatus(config)` and `stopDaemon(config)` take the same `configDir`.
+`ensureDaemon` and `daemonRpc` start the daemon on demand and call it over
+HTTP. `WorkerManager` manages the worker pool. See [Daemon Management](./docs/daemon-management.md).
+
+### WebSocket
+
+`WSServer` listens on a port and pushes messages to channels;
+`WSClient` connects to it.
 
 ```typescript
 import { WSServer } from '@dyyz1993/xcli-core';
 
-const server = new WSServer({
-  port: 9223,
-  onMessage: (ws, message) => {
-    console.log('Received:', message);
-  },
-});
+const server = new WSServer({ port: 9230 });
 
 await server.start();
+server.broadcast('job-1', { progress: 50 });
+await server.stop();
 ```
 
-### 7. Output Formatting
+`startWSServer` / `stopWSServer` / `getWSServer` manage one shared server
+instance. See [WebSocket Integration](./docs/websocket.md).
 
-Unified output in multiple formats:
+### Output formatting
 
-```typescript
-import { outputFormatter } from '@dyyz1993/xcli-core';
+`outputFormatter.format(data, { mode, color, emoji })` renders any value as
+`text`, `json` or `yaml`. Handlers add hints to the result with `ctx.tips`,
+and `generateTips` turns a failure into troubleshooting hints.
 
-// Format as text
-const text = outputFormatter.format({ ok: true, data: 'hello' }, 'text');
+### Scaffolding
 
-// Format as JSON
-const json = outputFormatter.format({ ok: true, data: 'hello' }, 'json');
-
-// Format as YAML
-const yaml = outputFormatter.format({ ok: true, data: 'hello' }, 'yaml');
-```
-
-### 8. Scaffolding
-
-Generate projects and plugins from templates:
+`ScaffoldEngine` renders a `ScaffoldTemplate`: files with `{{variable}}`
+placeholders, a variable list with defaults and validation, and an optional
+`postGenerate` hook. `MINIMAL_PLUGIN_TEMPLATE` is bundled.
 
 ```typescript
-import { ScaffoldEngine } from '@dyyz1993/xcli-core';
+import path from 'node:path';
+import { MINIMAL_PLUGIN_TEMPLATE, ScaffoldEngine } from '@dyyz1993/xcli-core';
 
 const engine = new ScaffoldEngine();
+engine.registerTemplate(MINIMAL_PLUGIN_TEMPLATE);
 
-await engine.generate({
-  template: MINIMAL_PLUGIN_TEMPLATE,
-  targetDir: './my-plugin',
-  variables: {
-    projectName: 'my-plugin',
-  },
+const generated = await engine.generate('minimal-plugin', 'hello', {
+  targetDir: path.join('plugins', 'hello'),
 });
 ```
+
+### RC configuration
+
+`loadConfig(source)` reads `<configDir>/config.json`; `saveConfig` writes it.
+`getEffectiveValue(source, key)` checks the environment variable first and the
+file second. Keys are the ones registered in `CONFIG_KEY_MAP`, and the variable
+name is built from the source's `envPrefix`, for example `ACME_DAEMON_PORT` for
+`daemon.port`.
 
 ## Documentation
 
-- **[Architecture](./docs/architecture.md)** — Framework architecture overview
-- **[Session Management](./docs/session-management.md)** — Session system guide
-- **[Daemon Management](./docs/daemon-management.md)** — Daemon system guide
-- **[Plugin System](./docs/plugin-system.md)** — Plugin development guide
-- **[WebSocket Integration](./docs/websocket.md)** — WebSocket server/client guide
-
-## API Reference
-
-See the [API Reference](#api-reference) section below for detailed API documentation.
-
-## Use Cases
-
-### CLI Tools
-
-Build command-line tools with rich features:
-
-```typescript
-import { Core } from '@dyyz1993/xcli-core';
-
-const core = new Core({
-  name: 'mycli',
-  version: '1.0.0',
-});
-
-core.command('build', {
-  description: 'Build the project',
-  scope: 'project',
-  handler: async () => {
-    // Build logic
-  },
-});
-
-core.start();
-```
-
-### Web Scrapers
-
-Create extensible web scrapers:
-
-```typescript
-export default function (xcli: XCLIAPI): void {
-  const site = xcli.createSite({
-    name: 'scraper',
-    url: 'https://example.com',
-  });
-
-  site.command('scrape', {
-    description: 'Scrape data',
-    handler: async (params, ctx) => {
-      // Scraping logic
-    },
-  });
-}
-```
-
-### Developer Tools
-
-Build developer utilities:
-
-```typescript
-import { Core, startDaemon } from '@dyyz1993/xcli-core';
-
-const core = new Core({
-  name: 'devtool',
-  version: '1.0.0',
-});
-
-// Start background daemon
-core.addBuiltin('daemon', {
-  description: 'Manage daemon',
-  handler: async (args) => {
-    if (args.command === 'start') {
-      await startDaemon();
-    }
-  },
-});
-
-core.start();
-```
-
-## Related Projects
-
-- **@dyyz1993/xpage** — Browser automation engine
-- **create-xcli** — Project scaffolding tool
+- [Architecture](./docs/architecture.md)
+- [Plugin System](./docs/plugin-system.md)
+- [Session Management](./docs/session-management.md)
+- [Daemon Management](./docs/daemon-management.md)
+- [WebSocket Integration](./docs/websocket.md)
 
 ## Development
 
+The repository uses pnpm. All four checks must pass before a pull request.
+
 ```bash
-# Install dependencies
-npm install
-
-# Build
-npm run build
-
-# Type check
-npm run typecheck
-
-# Lint
-npm run lint
+pnpm install
+pnpm run build
+pnpm run typecheck
+pnpm run lint
+pnpm run test
 ```
+
+`pnpm run lint` runs ESLint and `prettier --check` over `src/` and `__tests__/`.
+
+Questions and bug reports: [GitHub Issues](https://github.com/dyyz1993/xcli/issues).
 
 ## License
 
 MIT
-
-## Support
-
-- Issues: [GitHub Issues](https://github.com/dyyz1993/mpage/issues)
-- Documentation: [Full Docs](./docs/)
-
----
-
-## API Reference
-
-### Core Classes
-
-#### Core
-
-Main framework class.
-
-```typescript
-class Core {
-  constructor(config: CoreConfig);
-  start(): void;
-  command(name: string, definition: CommandDefinition): void;
-  builtin(name: string, handler: BuiltinHandler): void;
-  // ...
-}
-```
-
-#### PluginLoader
-
-Load and manage plugins.
-
-```typescript
-class PluginLoader {
-  loadPlugin(pluginPath: string): PluginInstance;
-  scanAndLoad(dirs: string[]): PluginInstance[];
-  reloadPlugin(pluginId: string): void;
-  // ...
-}
-```
-
-#### SessionManager
-
-Manage sessions.
-
-```typescript
-class SessionManager {
-  createSession(id: string, meta: SessionMeta): void;
-  getSession(id: string): SessionMeta | undefined;
-  removeSession(id: string): void;
-  listSessions(): SessionMeta[];
-  // ...
-}
-```
-
-### Daemon Classes
-
-#### DaemonManager
-
-Manage daemon processes.
-
-```typescript
-class DaemonManager {
-  start(config: DaemonConfig): Promise<void>;
-  stop(): Promise<void>;
-  isRunning(): boolean;
-  getStatus(): DaemonStatus;
-  // ...
-}
-```
-
-#### WorkerManager
-
-Manage worker processes.
-
-```typescript
-class WorkerManager {
-  start(config: WorkerManagerConfig): Promise<void>;
-  stop(): Promise<void>;
-  execute(command: string, args: CommandArgs): Promise<CommandResult>;
-  // ...
-}
-```
-
-#### WSServer
-
-WebSocket server.
-
-```typescript
-class WSServer {
-  constructor(config: WSServerConfig);
-  start(): Promise<void>;
-  stop(): Promise<void>;
-  broadcast(message: WSMessage): void;
-  // ...
-}
-```
-
-#### WSClient
-
-WebSocket client.
-
-```typescript
-class WSClient {
-  constructor(config: WSClientConfig);
-  connect(): Promise<void>;
-  send(message: WSMessage): void;
-  on(event: 'message' | 'open' | 'close' | 'error', callback: Callback): void;
-  // ...
-}
-```
-
-### Output Classes
-
-#### OutputFormatter
-
-Format command results.
-
-```typescript
-class OutputFormatter {
-  format(result: CommandResult, mode: OutputMode): string;
-  formatJSON(result: CommandResult): string;
-  formatYAML(result: CommandResult): string;
-  formatText(result: CommandResult): string;
-  // ...
-}
-```
-
-#### HelpGenerator
-
-Generate help text.
-
-```typescript
-class HelpGenerator {
-  generate(options: HelpOptions): string;
-  generateCommandHelp(command: CommandEntry): string;
-  generatePluginHelp(plugin: PluginInstance): string;
-  // ...
-}
-```
-
-### Scaffolding Classes
-
-#### ScaffoldEngine
-
-Generate from templates.
-
-```typescript
-class ScaffoldEngine {
-  generate(options: ScaffoldOptions): Promise<ScaffoldResult>;
-  loadTemplate(name: string): ScaffoldTemplate;
-  registerTemplate(name: string, template: ScaffoldTemplate): void;
-  // ...
-}
-```
-
-### Utility Functions
-
-#### Configuration
-
-```typescript
-loadConfig(): RcConfig;
-saveConfig(config: RcConfig): void;
-getConfigValue(key: string): unknown;
-setConfigValue(key: string, value: void): void;
-getEffectiveValue(key: string): unknown;
-```
-
-#### Argument Parsing
-
-```typescript
-parseArgs(args: string[]): ParsedArgs;
-mergeArgsWithDefaults(args: ParsedArgs, defaults: Record<string, unknown>): ParsedArgs;
-resolveShortOptions(args: string[]): string[];
-```
-
-#### Validation
-
-```typescript
-validateArgs(schema: ZodType, args: Record<string, unknown>): ValidationResult;
-buildInputSchema(params: ZodType): Record<string, unknown>;
-```
-
-### Types
-
-#### Core Config
-
-```typescript
-interface CoreConfig {
-  name: string;
-  version: string;
-  description?: string;
-  defaultScope?: string;
-}
-```
-
-#### Command Entry
-
-```typescript
-interface CommandEntry {
-  name: string;
-  description: string;
-  scope: CommandScope;
-  parameters?: ZodType;
-  handler: CommandHandler;
-  examples?: Example[];
-}
-```
-
-#### Command Context
-
-```typescript
-interface CommandContext {
-  sessionId?: string;
-  storage: StorageContext;
-  output: OutputContext;
-  metadata?: Record<string, unknown>;
-}
-```
-
-#### Plugin Instance
-
-```typescript
-interface PluginInstance {
-  id: string;
-  name: string;
-  commands: CommandEntry[];
-  setup: (api: XCLIAPI) => void;
-}
-```
-
-For complete type definitions, see the TypeScript definitions in the package.
