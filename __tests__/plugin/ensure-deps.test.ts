@@ -2,27 +2,27 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtempSync, writeFileSync, rmSync, existsSync, readFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { execSync as _realExecSync } from 'node:child_process';
+import { execFileSync as _realExecFileSync } from 'node:child_process';
 
 import {
   ensurePluginDependencies,
   SHARED_PLUGIN_DEPENDENCIES,
-} from '../../src/plugin/installers/ensure-deps.js';
+} from '../../src/plugin/installer/ensure-deps.js';
 
 vi.mock('node:child_process', () => ({
-  execSync: vi.fn(),
+  execFileSync: vi.fn(),
 }));
 
 // Reach into the module-level mock so tests can observe invocations.
-import { execSync } from 'node:child_process';
-const mockedExecSync = vi.mocked(execSync);
+import { execFileSync } from 'node:child_process';
+const mockedExecFileSync = vi.mocked(execFileSync);
 
 let tempDir: string;
 
 beforeEach(() => {
   tempDir = mkdtempSync(join(tmpdir(), 'xcli-core-deps-test-'));
-  mockedExecSync.mockReset();
-  mockedExecSync.mockImplementation(() => Buffer.from('') as never);
+  mockedExecFileSync.mockReset();
+  mockedExecFileSync.mockImplementation(() => Buffer.from('') as never);
 });
 
 afterEach(() => {
@@ -55,7 +55,7 @@ describe('ensurePluginDependencies', () => {
 
     // Neither package.json was created nor npm install invoked.
     expect(existsSync(join(tempDir, 'package.json'))).toBe(false);
-    expect(mockedExecSync).not.toHaveBeenCalled();
+    expect(mockedExecFileSync).not.toHaveBeenCalled();
   });
 
   it('creates package.json with shared deps when missing', () => {
@@ -75,14 +75,27 @@ describe('ensurePluginDependencies', () => {
     );
   });
 
-  it('runs npm install in the plugins directory', () => {
+  it('runs npm install in the plugins directory (argument array, no shell)', () => {
     ensurePluginDependencies(tempDir);
 
-    expect(mockedExecSync).toHaveBeenCalledTimes(1);
-    const [cmd, opts] = mockedExecSync.mock.calls[0] as [string, { cwd: string }];
-    expect(cmd).toMatch(/^npm install/);
-    expect(cmd).toMatch(/--production/);
+    expect(mockedExecFileSync).toHaveBeenCalledTimes(1);
+    const [file, args, opts] = mockedExecFileSync.mock.calls[0] as [
+      string,
+      string[],
+      { cwd: string; stdio: string; timeout: number; env: Record<string, string> },
+    ];
+    expect(file).toBe('npm');
+    expect(args).toEqual([
+      'install',
+      '--production',
+      '--no-package-lock',
+      '--no-fund',
+      '--no-audit',
+    ]);
     expect(opts.cwd).toBe(tempDir);
+    expect(opts.stdio).toBe('pipe');
+    expect(opts.timeout).toBe(60_000);
+    expect(opts.env.NODE_ENV).toBe('production');
   });
 
   it('merges with existing package.json without losing fields', () => {
@@ -133,7 +146,7 @@ describe('ensurePluginDependencies', () => {
 
     ensurePluginDependencies(tempDir);
 
-    expect(mockedExecSync).not.toHaveBeenCalled();
+    expect(mockedExecFileSync).not.toHaveBeenCalled();
   });
 
   it('runs npm install when deps are declared but node_modules is missing', () => {
@@ -144,7 +157,7 @@ describe('ensurePluginDependencies', () => {
 
     ensurePluginDependencies(tempDir);
 
-    expect(mockedExecSync).toHaveBeenCalledTimes(1);
+    expect(mockedExecFileSync).toHaveBeenCalledTimes(1);
   });
 
   it('recoveres from a corrupt package.json by treating it as empty', () => {
@@ -160,7 +173,7 @@ describe('ensurePluginDependencies', () => {
 
   it('warns but does not throw when npm install fails', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    mockedExecSync.mockImplementation(() => {
+    mockedExecFileSync.mockImplementation(() => {
       throw new Error('network error');
     });
 
@@ -181,6 +194,6 @@ describe('ensurePluginDependencies', () => {
   });
 });
 
-// Reference _realExecSync so the import isn't tree-shaken in environments
+// Reference _realExecFileSync so the import isn't tree-shaken in environments
 // that pre-evaluate the mock. (The mock is loaded before this module.)
-void _realExecSync;
+void _realExecFileSync;

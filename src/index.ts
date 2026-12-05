@@ -173,29 +173,9 @@ export type { WSMessage, WSServerConfig, WSMessageHandler } from './daemon/ws-se
 export { WSClient } from './daemon/ws-client.js';
 export type { WSClientConfig, WSMessageCallback, WSEventCallback } from './daemon/ws-client.js';
 
-export type {
-  PluginInstallerType,
-  InstallOptions,
-  PluginInstance as InstalledPluginInstance,
-  PluginInstaller,
-} from './plugin/plugin-installer.js';
-
-export { PluginInstallerRegistry } from './plugin/plugin-installer-registry.js';
-export type { InstallerRegistryConfig } from './plugin/plugin-installer-registry.js';
-
 // Plugin installation utility functions
-export {
-  downloadToFile,
-  extractTarGz,
-  flattenPackageRoot,
-  verifyPlugin,
-  safeCleanup,
-} from './plugin/index.js';
+export { extractTarGz, flattenPackageRoot, verifyPlugin, safeCleanup } from './plugin/index.js';
 export type { PluginVerifyResult, VerifyPluginOptions } from './plugin/index.js';
-
-export { NpmInstaller } from './plugin/index.js';
-export { detectSourceType, deriveName } from './plugin/index.js';
-export type { SourceType } from './plugin/index.js';
 
 export { analyzePlugin, formatAccessReport } from './plugin/index.js';
 export type {

@@ -472,7 +472,7 @@ The framework provides several extension points:
 2. **Custom Scopes** — Define scope hierarchies via `ScopeRegistry`
 3. **Custom Formatters** — Implement formatter strategies
 4. **Custom Templates** — Add scaffolding templates
-5. **Custom Installers** — Add plugin installers via `PluginInstallerRegistry`
+5. **Custom Installers** — Add a plugin installer to extend how plugins are installed
 6. **Custom Validators** — Extend validation rules
 
 ## Performance Considerations
