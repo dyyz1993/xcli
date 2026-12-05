@@ -13,6 +13,7 @@ output/
 recordings/
 *.yaml
 !pnpm-lock.yaml
+!pnpm-workspace.yaml
 doubao-*.json
 recording-*.json
 *-summary.json

@@ -1,4 +1,5 @@
-# The four checks from AGENTS.md §3, on every PR and on pushes to master.
+# The four checks from AGENTS.md §3 on every PR and on pushes to master, and
+# every template scaffolded, installed, built and run against the commit's build.
 name: CI
 
 on:
@@ -44,3 +45,30 @@ jobs:
 
       # The build, used the way a product uses it: see scripts/artifact-smoke.mjs.
       - run: pnpm run test:artifact
+
+  # The built scaffolder, used the way `npm create xcli` runs it, and what it
+  # makes then installed, built and run: scripts/artifact-smoke/scaffold.mjs.
+  # One template per job, because each installs what its template declares.
+  scaffold:
+    name: Scaffold ${{ matrix.template }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        template: [base, minimal-plugin, browser, database, api]
+    steps:
+      - uses: actions/checkout@v6
+
+      # The pnpm version comes from "packageManager" in package.json.
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm run build
+
+      - run: node scripts/artifact-smoke/scaffold.mjs ${{ matrix.template }}
