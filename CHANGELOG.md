@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- 插件访问面报告与安装闸门 — `analyzePlugin` / `formatAccessReport` / `gateOnPluginAccess`：
+  安装前静态扫描插件源码会用到的 Node 能力（shell、动态代码、环境变量、文件、网络、进程等），
+  风险高的插件在安装前须经确认；`metadataField`、`infrastructureHosts`、`declaredPermissions`、
+  `productName` 均由调用方传入
+
 ### Removed
 
 - 已废弃的常量 `CONFIG_DIR`、`SESSION_DIR`、`DAEMON_CONFIG_PATH`、`DAEMON_SOCKET_PATH`、

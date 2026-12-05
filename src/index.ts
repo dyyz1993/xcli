@@ -197,6 +197,22 @@ export { NpmInstaller } from './plugin/index.js';
 export { detectSourceType, deriveName } from './plugin/index.js';
 export type { SourceType } from './plugin/index.js';
 
+export { analyzePlugin, formatAccessReport } from './plugin/index.js';
+export type {
+  PluginAccessReport,
+  CapabilityFinding,
+  CapabilityId,
+  AccessRisk,
+  AnalyzeOptions,
+} from './plugin/index.js';
+
+export {
+  gateOnPluginAccess,
+  PluginAccessDeclinedError,
+  PluginAccessConfirmationRequiredError,
+} from './plugin/index.js';
+export type { AccessGateIo, AccessGateOptions } from './plugin/index.js';
+
 export type { ScopeDefinition, ScopeLevel, ScopeConfig } from './command/scope.js';
 export { DEFAULT_SCOPE as DEFAULT_GENERIC_SCOPE } from './command/scope.js';
 
