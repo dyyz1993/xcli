@@ -26,3 +26,19 @@ export type { PluginVerifyResult, VerifyPluginOptions } from './installers/index
 
 export { detectSourceType, deriveName } from './installers/detect-source.js';
 export type { SourceType } from './installers/detect-source.js';
+
+export { analyzePlugin, formatAccessReport } from './access-report.js';
+export type {
+  PluginAccessReport,
+  CapabilityFinding,
+  CapabilityId,
+  AccessRisk,
+  AnalyzeOptions,
+} from './access-report.js';
+
+export {
+  gateOnPluginAccess,
+  PluginAccessDeclinedError,
+  PluginAccessConfirmationRequiredError,
+} from './access-gate.js';
+export type { AccessGateIo, AccessGateOptions } from './access-gate.js';
