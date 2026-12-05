@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `browser` 模板生成的 `src/commands/index.ts` 一直被截断到第 16 行，编译不过：模板文本里有个没转义
   的反引号，把外层模板字符串提前结束了，TypeScript 却照单全收。
 - `{{project-name}}` 从来没被替换过：`{{ }}` 里的名字不允许带连字符。
+- `killAllDaemon()` 在还没有配置目录的机器上（全新的 CI runner、新用户）抛 `ENOENT`：它直接
+  `readdirSync(configDir)`，现在目录不存在就当没有可清理的文件。同族的 `stopDaemon` /
+  `isDaemonRunning` / `getDaemonStatus` 本来就处理了缺失的文件。
 
 ### 测试与 CI
 
