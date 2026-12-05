@@ -1154,6 +1154,29 @@ describe('install from a static index', () => {
     expect(kind.calls[0].ref).toBe('v2');
   });
 
+  it("the listing's name is the plugin's name, whatever its package is called", async () => {
+    // the name is the listing's own: a command's namespace, never read off the package
+    const kind = fakeGit({
+      commit: '9'.repeat(40),
+      files: { 'index.js': QUIET },
+      pkg: { name: '@acme/site-plugin-hub', version: LISTED.version },
+    });
+    const target = installer({ sources: { git: kind.acquirer } });
+
+    const plugin = await target.install({
+      type: 'index',
+      index: [listed({ name: 'hub' })],
+      name: 'hub',
+    });
+
+    expect(plugin.name).toBe('hub');
+    expect(plugin.packageName).toBe('@acme/site-plugin-hub');
+    expect(plugin.path).toBe(join(pluginsDir, 'hub'));
+    expect(existsSync(join(pluginsDir, 'hub', 'index.js'))).toBe(true);
+    expect((await target.get('hub'))?.packageName).toBe('@acme/site-plugin-hub');
+    expect(entries()).toEqual(['.installed-plugins.json', 'hub']);
+  });
+
   it('a reviewed entry that is merely medium risk is disclosed, not asked', async () => {
     const streams = quietIo();
 
