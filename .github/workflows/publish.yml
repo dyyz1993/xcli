@@ -1,0 +1,61 @@
+# Publishes @dyyz1993/xcli-core to npm when a `v<version>` tag is pushed.
+#
+# Before the first tag is pushed (AGENTS.md §2 ④):
+#   1. mpage must have stopped publishing this package, and
+#   2. the NPM_TOKEN secret must be configured on this repository.
+# This file publishes nothing on its own.
+name: Publish
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Dry run — build, verify and npm publish --dry-run; nothing is uploaded
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: pnpm
+          registry-url: https://registry.npmjs.org/
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm run build
+
+      - run: pnpm run typecheck
+
+      - run: pnpm run lint
+
+      - run: pnpm run test
+
+      - name: Tag must match package.json version
+        if: github.event_name == 'push'
+        run: |
+          expected="v$(node -p "require('./package.json').version")"
+          if [ "$expected" != "$GITHUB_REF_NAME" ]; then
+            echo "tag is $GITHUB_REF_NAME but package.json says $expected" >&2
+            exit 1
+          fi
+
+      - name: Publish
+        run: npm publish --access public ${{ inputs.dry_run && '--dry-run' || '' }}
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
