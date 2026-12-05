@@ -224,6 +224,9 @@ export {
   API_CLI_TEMPLATE,
 } from './scaffold/index.js';
 
+/** This package's version; the range scaffolded projects depend on is made from it. */
+export { CORE_VERSION } from './version.js';
+
 export { DebugHost, createDebugHost, defineCommands } from './debug/index.js';
 export type {
   DebugHostOptions,
