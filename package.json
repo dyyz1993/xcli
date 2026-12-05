@@ -38,9 +38,10 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/dyyz1993/mpage.git",
-    "directory": "packages/core"
+    "url": "git+https://github.com/dyyz1993/xcli.git"
   },
+  "homepage": "https://github.com/dyyz1993/xcli#readme",
+  "bugs": "https://github.com/dyyz1993/xcli/issues",
   "dependencies": {
     "jiti": "^2.4.0",
     "ws": "^8.18.0",
