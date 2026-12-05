@@ -62,16 +62,29 @@ export interface UrlSource {
 export interface PluginIndexEntry {
   name: string;
   description?: string;
+  /** the version the listing says the plugin is at; checked against package.json after the fetch */
   version?: string;
   source: GitSource | NpmSource | UrlSource;
+  /** the commit the listing says a git source is at; checked against HEAD after the fetch */
+  commit?: string;
   /** permissions the listing declares for the plugin; the access report holds the code against them */
   permissions?: string[];
   /** the listing was reviewed by a maintainer: medium risk is disclosed, not asked */
   reviewed?: boolean;
+  /** the listing no longer maintains the plugin */
+  deprecated?: { message: string; replacedBy?: string };
+  /** the format the index declared, and whose rules the entry was checked against */
+  format?: number;
+  /** the entry's other fields, as they were: what a product reads for itself (its own site, version floor, …) */
+  extra?: Record<string, unknown>;
 }
 
-/** A static index as published: an array of entries, or an object with a `plugins` array. */
-export type PluginIndexInput = readonly unknown[] | { plugins: readonly unknown[] };
+/**
+ * A static index as published: an array of entries, or an object with a
+ * `plugins` array — and, when it says which format it is, a `version`.
+ */
+export type PluginIndexInput =
+  readonly unknown[] | { version?: number; updated?: string; plugins: readonly unknown[] };
 
 export interface IndexSource {
   type: 'index';

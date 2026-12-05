@@ -17,6 +17,7 @@ import {
   searchPluginIndex,
 } from '../../../src/plugin/installer/plugin-index.js';
 import type { PluginIndexEntry } from '../../../src/plugin/installer/types.js';
+import { CAPABILITY_IDS } from '../../../src/plugin/access-report.js';
 
 // `vi.spyOn` cannot replace a named export of a built-in module under ESM.
 vi.mock('node:os', async (importOriginal) => {
@@ -96,7 +97,6 @@ describe('normalizePluginIndex', () => {
     ['ref', 'v2'],
     ['branch', 'v2'],
     ['tag', 'v2'],
-    ['commit', 'v2'],
   ])('reads a git ref from "%s"', (alias, value) => {
     expect(normalizePluginIndex([{ name: 'foo', repo: 'r', [alias]: value }])[0].source).toEqual({
       type: 'git',
@@ -133,10 +133,10 @@ describe('normalizePluginIndex', () => {
         path: 'p',
         directory: 'd',
         tag: 't',
-        commit: 'c',
+        branch: 'b',
       },
     ]);
-    expect(gitEntry.source).toEqual({ type: 'git', url: 'first', subdir: 'p', ref: 't' });
+    expect(gitEntry.source).toEqual({ type: 'git', url: 'first', subdir: 'p', ref: 'b' });
 
     const [urlEntry] = normalizePluginIndex([{ name: 'foo', tarball: 'last', url: 'first' }]);
     expect(urlEntry.source).toEqual({ type: 'url', url: 'first' });
@@ -758,5 +758,247 @@ describe('formatPluginIndex', () => {
     expect(formatPluginIndex([])).toBe(
       '(0 plugins — a static listing; installing one still goes through the access report)'
     );
+  });
+});
+
+const HEAD = '3f6a1c9e2b7d4058a1c6e9f0b2d4357a8c9e0f12';
+const OTHER = 'a'.repeat(40);
+
+function v1(...plugins: Record<string, unknown>[]): Record<string, unknown> {
+  return { version: 1, updated: '2026-12-05T08:00:00Z', plugins };
+}
+
+const listed = (extra: Record<string, unknown> = {}): Record<string, unknown> => ({
+  name: 'github',
+  version: '1.2.0',
+  repo: 'https://git.example.com/acme/plugins',
+  path: 'plugins/github',
+  ref: 'v1.2.0',
+  ...extra,
+});
+
+const refusal = (input: unknown): string => {
+  try {
+    normalizePluginIndex(input);
+  } catch (error) {
+    return (error as Error).message;
+  }
+  throw new Error('the index was accepted');
+};
+
+describe('what a listing says about a plugin', () => {
+  it('commit is the commit the plugin must be at — not another word for ref', () => {
+    const [both] = normalizePluginIndex([listed({ commit: HEAD })]);
+
+    expect(both.source).toEqual({
+      type: 'git',
+      url: 'https://git.example.com/acme/plugins',
+      subdir: 'plugins/github',
+      ref: 'v1.2.0',
+    });
+    expect(both.commit).toBe(HEAD);
+
+    // With no ref to fetch, the commit is what gets fetched.
+    const bare = listed({ commit: HEAD });
+    delete bare.ref;
+    const [only] = normalizePluginIndex([bare]);
+    expect(only.source).toEqual({
+      type: 'git',
+      url: 'https://git.example.com/acme/plugins',
+      subdir: 'plugins/github',
+      ref: HEAD,
+    });
+    expect(only.commit).toBe(HEAD);
+  });
+
+  it('a commit that is not a full commit id is refused', () => {
+    for (const commit of ['abc', HEAD.slice(0, 7), HEAD.toUpperCase(), `${HEAD}0`, 42]) {
+      expect(refusal([listed({ commit })])).toMatch(/Index entry #0: "commit" must be/);
+    }
+  });
+
+  it('a ref that starts with "-" is refused, whatever the format', () => {
+    expect(refusal([listed({ ref: '--upload-pack=evil' })])).toMatch(
+      /"ref" must not start with "-"/
+    );
+    const byTag = listed({ tag: '-x' });
+    delete byTag.ref;
+    expect(refusal([byTag])).toMatch(/"tag" must not start with "-"/);
+  });
+
+  it('path "." is the repository root', () => {
+    const [entry] = normalizePluginIndex([listed({ path: '.' })]);
+    const [inAnArray] = normalizePluginIndex([
+      { name: 'foo', repo: 'https://git.example.com/acme/foo', path: '.' },
+    ]);
+
+    expect(entry.source).toEqual({
+      type: 'git',
+      url: 'https://git.example.com/acme/plugins',
+      ref: 'v1.2.0',
+    });
+    expect(inAnArray.source).toEqual({ type: 'git', url: 'https://git.example.com/acme/foo' });
+  });
+
+  it('the fields this framework does not read are kept for the product', () => {
+    const [entry] = normalizePluginIndex(
+      v1(
+        listed({
+          author: 'ada',
+          license: 'MIT',
+          site: 'https://github.com',
+          requiresLogin: true,
+          minProduct: '1.44.0',
+        })
+      )
+    );
+
+    expect(entry.extra).toEqual({
+      author: 'ada',
+      license: 'MIT',
+      site: 'https://github.com',
+      requiresLogin: true,
+      minProduct: '1.44.0',
+    });
+    // an entry with nothing else has no `extra` at all
+    expect(normalizePluginIndex(v1(listed()))[0]).not.toHaveProperty('extra');
+  });
+
+  it('a deprecated entry says so, in the listing and to a search', () => {
+    const entries = normalizePluginIndex(
+      v1(
+        listed({ deprecated: { message: 'Renamed', replacedBy: 'hub' } }),
+        listed({ name: 'hub', path: 'plugins/hub', deprecated: { message: 'Gone' } })
+      )
+    );
+
+    expect(entries[0].deprecated).toEqual({ message: 'Renamed', replacedBy: 'hub' });
+    expect(formatPluginIndex(entries)).toContain('github@1.2.0  deprecated: Renamed (use "hub")');
+    expect(formatPluginIndex(entries)).toContain('hub@1.2.0  deprecated: Gone');
+  });
+});
+
+describe('an index that says which format it is', () => {
+  it('is read: the plugins, with every rule of format 1 applied', () => {
+    expect(normalizePluginIndex(v1(listed()))).toEqual([
+      {
+        name: 'github',
+        version: '1.2.0',
+        format: 1,
+        source: {
+          type: 'git',
+          url: 'https://git.example.com/acme/plugins',
+          subdir: 'plugins/github',
+          ref: 'v1.2.0',
+        },
+      },
+    ]);
+    expect(normalizePluginIndex(v1())).toEqual([]);
+  });
+
+  it.each([
+    [2, /Plugin index says version 2; this installer reads version 1/],
+    ['1', /Plugin index says version "1"; this installer reads version 1/],
+    [1.5, /Plugin index says version 1.5; this installer reads version 1/],
+  ])('refuses the whole index for version %j', (version, expected) => {
+    expect(refusal({ ...v1(listed()), version })).toMatch(expected);
+  });
+
+  it('ignores what it does not know at the top, and needs nothing but plugins', () => {
+    expect(normalizePluginIndex({ $schema: 'x', notes: 'hi', updated: 42, plugins: [] })).toEqual(
+      []
+    );
+    expect(normalizePluginIndex({ plugins: [{ name: 'foo', repo: 'r', path: 'p' }] })).toEqual([
+      { name: 'foo', source: { type: 'git', url: 'r', subdir: 'p' } },
+    ]);
+  });
+
+  it.each(['name', 'version', 'repo', 'path', 'ref'])('needs "%s"', (field) => {
+    const entry = listed();
+    delete entry[field];
+
+    const message = refusal(v1(entry));
+    // Without a repo there is no source at all, and that is what it says.
+    expect(message).toMatch(
+      field === 'repo' ? /no source/ : new RegExp(`Index entry #0.*"${field}"`)
+    );
+  });
+
+  it.each(['-github', 'github-', 'GitHub', 'github/plugin', 'a'.repeat(65), ''])(
+    'refuses the name %j',
+    (name) => {
+      expect(refusal(v1(listed({ name })))).toMatch(/Index entry #0.*"name"/);
+    }
+  );
+
+  it.each([
+    ['/plugins/github'],
+    ['plugins//github'],
+    ['plugins/../github'],
+    ['plugins/./github'],
+    ['plugins/..github'],
+    ['plugins\\github'],
+    ['plugins/gi\tthub'],
+  ])('refuses the path %j', (path) => {
+    expect(refusal(v1(listed({ path })))).toMatch(/Index entry #0.*"path"/);
+  });
+
+  it.each(['owner/repo', '/srv/plugins', 'file:///srv/plugins'])('refuses the repo %j', (repo) => {
+    expect(refusal(v1(listed({ repo })))).toMatch(
+      /Index entry #0: "repo" must be a full git address/
+    );
+  });
+
+  it('refuses a ref longer than 200 characters', () => {
+    expect(refusal(v1(listed({ ref: 'v'.repeat(201) })))).toMatch(/"ref" is longer than 200/);
+  });
+
+  it('format 1 lists git sources', () => {
+    expect(
+      refusal(v1({ name: 'tools', version: '1.0.0', npm: '@acme/tools', path: '.', ref: 'v1' }))
+    ).toMatch(/Index entry #0: format 1 lists git sources/);
+  });
+
+  it('a name twice is refused, and so is one directory for two names', () => {
+    const twice = refusal(v1(listed(), listed({ path: 'plugins/github-2' })));
+    expect(twice).toBe('Index entries #0 and #1 are both named "github".');
+
+    const shared = refusal(
+      v1(listed(), listed({ name: 'hub', path: 'plugins/github', ref: 'main' }))
+    );
+    expect(shared).toMatch(/#0 and #1 both point at .*plugins\/github/);
+  });
+
+  it('permissions are capabilities the access report knows, each once', () => {
+    expect(
+      refusal(v1(listed({ permissions: ['network', 'telepathy', 'cookies', 'network'] })))
+    ).toMatch(
+      new RegExp(
+        `^Index entry #0 \\("github"\\): "permissions" has "telepathy"; the access report knows: ${[...CAPABILITY_IDS].join(', ')}\\.$`
+      )
+    );
+    expect(refusal(v1(listed({ permissions: ['network', 'network'] })))).toBe(
+      'Index entry #0 ("github"): "permissions" names "network" twice'
+    );
+  });
+
+  it('deprecated needs a message, and replacedBy another name of the index', () => {
+    expect(refusal(v1(listed({ deprecated: true })))).toMatch(/Index entry #0: "deprecated"/);
+    expect(refusal(v1(listed({ deprecated: { replacedBy: 'hub' } })))).toMatch(
+      /Index entry #0: "deprecated.message"/
+    );
+    expect(refusal(v1(listed({ deprecated: { message: 'x', replacedBy: 'hub' } })))).toMatch(
+      /"github" is deprecated in favour of "hub", which the index does not list/
+    );
+    expect(refusal(v1(listed({ deprecated: { message: 'x', replacedBy: 'github' } })))).toMatch(
+      /in favour of itself/
+    );
+  });
+
+  it('an index without a version is read as before: nothing required but a name and a source', () => {
+    expect(normalizePluginIndex([{ name: 'foo', repo: 'r' }])).toEqual([
+      { name: 'foo', source: { type: 'git', url: 'r' } },
+    ]);
+    expect(normalizePluginIndex([listed(), listed({ path: 'elsewhere' })])).toHaveLength(2);
   });
 });

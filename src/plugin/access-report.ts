@@ -142,8 +142,11 @@ const PATTERNS: Pattern[] = [
 ];
 const ENV_WHAT = 'Read credential-bearing environment variables';
 
-/** Capability order in the report: most serious first */
-const CAPABILITY_ORDER: CapabilityId[] = [
+/**
+ * Every capability the report can name, most serious first: the order of the
+ * report, and the words a listing's declared `permissions` come from.
+ */
+export const CAPABILITY_IDS: readonly CapabilityId[] = [
   'shell',
   'dynamic-code',
   'env-secrets',
@@ -303,7 +306,7 @@ export function analyzePlugin(dir: string, options: AnalyzeOptions = {}): Plugin
     ...PATTERNS.map((p) => [p.id, p.what] as const),
     ['env-secrets', ENV_WHAT],
   ]);
-  const capabilities: CapabilityFinding[] = CAPABILITY_ORDER.filter((id) => found.has(id)).map(
+  const capabilities: CapabilityFinding[] = CAPABILITY_IDS.filter((id) => found.has(id)).map(
     (id) => ({
       id,
       what: capabilityOf.get(id) ?? id,
