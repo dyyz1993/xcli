@@ -5,6 +5,41 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.21.0] - 2026-12-05
+
+### 新增
+
+- 脚手架包 `create-xcli`（`npm create xcli`）搬进本仓库：`packages/create-xcli`。仓库从此是 pnpm
+  workspace，根上仍是 `@dyyz1993/xcli-core`。它自己的改动见 `packages/create-xcli/CHANGELOG.md`。
+- 导出 `CORE_VERSION`：本包的版本，写在 `src/version.ts`（打包产物读不到 `package.json`）。它和
+  `package.json` 不一致时 `__tests__/unit/version.test.ts` 失败，产物冒烟还会从构建里读回来核对。
+- 脚手架引擎给每个模板多填一个变量 `coreRange`：`^<major>.<minor>.0`，由 `CORE_VERSION` 得来。模板
+  生成的项目写的是 `{{coreRange}}`，不再各写一个范围——此前三个模板写 `^0.9.0`、一个写 `^0.14.0`，
+  生成出来的项目依赖的是几个月前的框架，而且没有任何检查发现。
+
+### 修复
+
+- `browser` 模板生成的 `src/commands/index.ts` 一直被截断到第 16 行，编译不过：模板文本里有个没转义
+  的反引号，把外层模板字符串提前结束了，TypeScript 却照单全收。
+- `{{project-name}}` 从来没被替换过：`{{ }}` 里的名字不允许带连字符。
+
+### 测试与 CI
+
+- `ScaffoldEngine` 和五个模板此前在本仓库没有测试：新增 `__tests__/unit/scaffold.test.ts`，生成的
+  每个脚本逐个解析。
+- 新增脚手架冒烟 `scripts/artifact-smoke/scaffold.mjs`（`pnpm run test:scaffold`）：用构建出的
+  `create-xcli` 把每个模板生成一遍；第二次必须拒绝且什么都不写；`npm install` 时框架用本仓库
+  `npm pack` 出来的包，不从 registry 取；再 `npm run build`（插件模板改为类型检查）和
+  `node <bin> --help`。CI 里每个模板一个任务，五个全过。
+- 产物冒烟多一项：构建携带的版本等于 `package.json` 的版本。
+- `build` / `typecheck` / `lint` / `test` 都覆盖 `packages/create-xcli`；护栏测试的扫描清单加了
+  `packages` 和 `pnpm-workspace.yaml`。
+
+### 发布
+
+- `publish.yml` 认两种 tag：`v<版本号>` 发本包，`create-xcli-v<版本号>` 发 `create-xcli`；先发本包。
+  手动运行时 `dry_run` 默认为开。
+
 ## [0.20.0] - 2026-12-05
 
 ### Added
