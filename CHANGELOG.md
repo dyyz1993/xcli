@@ -77,6 +77,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   请改用 `createPaths(core.config)`、`getChromiumPath(core)`、`getDaemonPort(core)`
 - `rc-config.ts` 的 `CONFIG_FILE` 常量。请改用 `path.join(core.configDir, 'config.json')`
 - `ArchiveStoreConfig.configDirName`：归档目录只由 `archiveDir` 决定
+- 内部函数 `ensurePluginDependencies`（未导出、无人调用）：它在插件目录里跑 `npm install`，
+  装一份 registry 上的框架拷贝（钉在 `^0.13.0`）和 `zod` 给插件用。上面的链接取代了它
 
 ### Changed
 
