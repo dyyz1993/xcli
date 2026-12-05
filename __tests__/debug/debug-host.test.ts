@@ -1,11 +1,11 @@
 import { describe, it, expect, vi } from 'vitest';
 import { fileURLToPath } from 'url';
-import { dirname, resolve } from 'path';
+import { dirname, join, resolve } from 'path';
 import { createDebugHost } from '../../src/debug/debug-host.js';
 import type { XCLIAPI } from '../../src/protocol/plugin-protocol.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const PLUGIN_DIRS = [resolve(__dirname, '../../../../.xcli/plugins')];
+const PLUGIN_DIRS = [resolve(__dirname, '../fixtures')];
 
 function createTestPlugin() {
   return (xcli: XCLIAPI): void => {
@@ -170,7 +170,7 @@ describe('DebugHost', () => {
 
   it('load() by name resolves plugin from pluginDirs', async () => {
     const host = createDebugHost({ pluginDirs: PLUGIN_DIRS });
-    const handle = await host.load('baidu');
+    const handle = await host.load('debug-host-plugin');
 
     expect(handle.commandNames).toContain('search');
     expect(handle.commandNames).toContain('hotsearch');
@@ -180,11 +180,11 @@ describe('DebugHost', () => {
 
   it('load() returns TypedPluginHandle with exec', async () => {
     const host = createDebugHost({ pluginDirs: PLUGIN_DIRS });
-    const handle = await host.load('baidu');
+    const handle = await host.load('debug-host-plugin');
 
     const mockPage = {
       goto: vi.fn().mockResolvedValue(null),
-      evaluate: vi.fn().mockResolvedValue('window.baidu = { su: function(){} }; s:["编程入门"]'),
+      evaluate: vi.fn().mockResolvedValue('results for 编程'),
       waitForTimeout: vi.fn().mockResolvedValue(undefined),
       waitForLoadState: vi.fn().mockResolvedValue(undefined),
     };
@@ -206,7 +206,7 @@ describe('DebugHost', () => {
     const host = createDebugHost({ pluginDirs: PLUGIN_DIRS });
     const plugins = host.listAvailablePlugins();
     expect(plugins.length).toBeGreaterThan(0);
-    expect(plugins).toContain('baidu');
+    expect(plugins).toContain('debug-host-plugin');
   });
 
   it('resolvePluginPath returns null for unknown plugin', () => {
@@ -214,9 +214,9 @@ describe('DebugHost', () => {
     expect(host.resolvePluginPath('zzz-nonexistent')).toBeNull();
   });
 
-  it('resolvePluginPath resolves baidu to index.ts', () => {
+  it('resolvePluginPath resolves a fixture plugin to its index.ts', () => {
     const host = createDebugHost({ pluginDirs: PLUGIN_DIRS });
-    const path = host.resolvePluginPath('baidu');
-    expect(path).toContain('baidu/index.ts');
+    const path = host.resolvePluginPath('debug-host-plugin');
+    expect(path).toContain(join('debug-host-plugin', 'index.ts'));
   });
 });
