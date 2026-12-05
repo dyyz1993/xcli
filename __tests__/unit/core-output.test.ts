@@ -290,6 +290,41 @@ describe('Core.run() output formatting', () => {
       expect(stderrText).toContain('error tip');
     });
 
+    it('a failed result fails the run and says why, as an error thrown from the handler does', async () => {
+      const handler = vi.fn(async () => fail('something went wrong'));
+      const core = setupCore(makeEntry(handler));
+
+      const code = await core.run(['scrape']);
+
+      expect(code).toBe(1);
+      expect(stderr.mock.calls.map((c: unknown[]) => String(c[0])).join('\n')).toContain(
+        'something went wrong'
+      );
+      // Nothing was achieved, so nothing may be shown as a result.
+      expect(stdout.mock.calls.map((c: unknown[]) => String(c[0])).join('\n')).not.toContain('✅');
+    });
+
+    it('a failed result in json mode: the data on stdout as before, the message on stderr, exit 1', async () => {
+      const handler = vi.fn(async () => fail('something went wrong', [tip.error('error tip')]));
+      const core = setupCore(makeEntry(handler));
+
+      const code = await core.run(['scrape', '--json']);
+
+      expect(code).toBe(1);
+      const output = stdout.mock.calls.map((c: unknown[]) => String(c[0])).join('\n');
+      expect(JSON.parse(output)).toBeNull();
+      const stderrText = stderr.mock.calls.map((c: unknown[]) => String(c[0])).join('\n');
+      expect(stderrText).toContain('something went wrong');
+      expect(stderrText).toContain('error tip');
+    });
+
+    it('a result that fails without a message still fails the run', async () => {
+      const handler = vi.fn(async () => ({ success: false, data: null, tips: [] }));
+      const core = setupCore(makeEntry(handler));
+
+      expect(await core.run(['scrape'])).toBe(1);
+    });
+
     it('should output CommandResult.data even when data is empty array', async () => {
       const handler = vi.fn(async () => ok([], [tip.info('empty')]));
       const core = setupCore(makeEntry(handler));

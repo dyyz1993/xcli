@@ -479,16 +479,27 @@ export default function (cli: XCLIAPI): void {
     expect(scanned.loaded).toEqual([join(pluginsDir, 'greet', 'index.ts')]);
 
     const said: string[] = [];
+    const errored: string[] = [];
     const log = console.log;
+    const error = console.error;
     console.log = (...parts: unknown[]) => said.push(parts.map(String).join(' '));
+    console.error = (...parts: unknown[]) => errored.push(parts.map(String).join(' '));
     let code = -1;
+    let failedWith = -1;
     try {
       code = await core.run(['hello', '--name', 'Ada']);
+      expect(said.join('\n')).toContain('Hello, Ada!');
+      said.length = 0;
+      errored.length = 0;
+      failedWith = await core.run(['hello', '--name', 'nobody']);
     } finally {
       console.log = log;
+      console.error = error;
       vi.unstubAllEnvs();
     }
     expect(code).toBe(0);
-    expect(said.join('\n')).toContain('Hello, Ada!');
+    expect(said.join('\n')).not.toContain('✅');
+    expect(failedWith).toBe(1);
+    expect(errored.join('\n')).toContain('nobody to greet');
   });
 });

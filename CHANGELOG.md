@@ -100,12 +100,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     （这个回退指向的文件从来不存在，从没生效过；留着还可能盖住同名的真实包）
   - `generateSiteHelp()` 不再默认 `cliName: 'xcli'`；未传时提示为 `Use '<site> <command> --help'`
   - 排错提示（`generateTips`）不再出现 `~/.xcli/storage/...` 和 `xcli <site> login`
+  - **行为变更** 命令返回失败结果（`fail()`）时，`core.run()` 的返回值 / 进程退出码从 0 变为 1。
+    依赖「失败也退出 0」的脚本需要留意
 
 ### Fixed
 
 - 插件在运行时 import 框架包名时加载失败：加载器给 jiti 的别名指向 `<包根>/index.ts`，这个文件
   从来不存在（源码在 `src/index.ts`，产物在 `dist/index.js`）
 - 插件路径里有空格、`#` 或 `%` 时加载失败（原来直接拼 `file://` + 路径，现在走 `pathToFileURL`）
+- handler 返回 `fail(...)`（`success: false` 的 `CommandResult`）时，原来当成成功结果处理：照常打印
+  data、退出码 0、`message` 不输出（文本模式下甚至带着 ✅）。现在退出码 1，`message` 打到 stderr，
+  与 handler 抛错时一致；`--json` / `--yaml` 模式下 data 仍在 stdout
 
 ## [0.19.2] - 2026-12-05
 
