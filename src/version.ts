@@ -4,4 +4,4 @@
  * file along; `__tests__/unit/version.test.ts` fails when they differ, and the
  * artifact smoke reads it back from the build.
  */
-export const CORE_VERSION = '0.21.0';
+export const CORE_VERSION = '0.22.0';
