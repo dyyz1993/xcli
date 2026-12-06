@@ -4,6 +4,7 @@
 import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { Writable } from 'node:stream';
 import * as framework from '@dyyz1993/xcli-core';
 
 const { Core, PluginInstaller } = framework;
@@ -126,7 +127,21 @@ try {
     'utf8'
   );
   said.length = 0;
-  const withDeps = new PluginInstaller({ pluginsDir, installDependencies: true });
+  // The installer writes the disclosure to its output stream, not the console:
+  // this one is captured for the check below.
+  const withDeps = new PluginInstaller({
+    pluginsDir,
+    installDependencies: true,
+    io: {
+      input: process.stdin,
+      output: new Writable({
+        write(chunk, _enc, done) {
+          said.push(String(chunk));
+          done();
+        },
+      }),
+    },
+  });
   const dependent = await withDeps.install({ type: 'local', dir: source });
   check(
     'installing with installDependencies puts the dependency into the plugin and records it',
