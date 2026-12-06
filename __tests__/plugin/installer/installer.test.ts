@@ -688,6 +688,112 @@ describe('requireMetadata', () => {
     const plugin = await lenient.install('github:acme/tools');
     expect(plugin.warnings).toEqual(['No acme metadata in package.json']);
   });
+
+  const noPackage = () => join(tempDir, 'src', 'tools');
+
+  it('a plugin with no package.json at all is refused with the same error', async () => {
+    writePlugin(noPackage(), { 'index.js': QUIET });
+
+    const error = await installer({ requireMetadata: true })
+      .install({ type: 'local', dir: noPackage() })
+      .catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(PluginInvalidError);
+    expect((error as Error).code).toBe('PLUGIN_INVALID');
+    expect((error as Error).message).toMatch(/"tools" has no package\.json/);
+    expect(entries()).toEqual([]);
+  });
+
+  it('without the option the same plugin installs, warned about', async () => {
+    writePlugin(noPackage(), { 'index.js': QUIET });
+
+    const plugin = await installer().install({ type: 'local', dir: noPackage() });
+
+    expect(plugin.warnings).toEqual(['No package.json found']);
+    expect(entries()).toEqual(['.installed-plugins.json', 'tools']);
+  });
+
+  // Presence only: strict mode asks whether the key is there, not what is under it.
+  it('an empty metadata object still satisfies strict mode', async () => {
+    const plugin = await installer({
+      sources: {
+        git: fakeGit({
+          commit: 'a'.repeat(40),
+          files: { 'index.js': QUIET },
+          pkg: { name: 'tools', acme: {} },
+        }).acquirer,
+      },
+      metadataField: 'acme',
+      requireMetadata: true,
+    }).install('github:acme/tools');
+
+    expect(plugin.name).toBe('tools');
+  });
+
+  // The same cases with no field named: the default one is what is read.
+  describe('with the default field name', () => {
+    const underDefault = (metadata: Record<string, unknown> | undefined) =>
+      fakeGit({
+        commit: 'a'.repeat(40),
+        files: { 'index.js': QUIET },
+        pkg: { name: 'tools', ...(metadata ? { xcli: metadata } : {}) },
+      });
+
+    it('a plugin with the metadata under the default name installs', async () => {
+      const plugin = await installer({
+        sources: { git: underDefault({ name: 'named' }).acquirer },
+        requireMetadata: true,
+      }).install('github:acme/tools');
+
+      expect(plugin.name).toBe('tools');
+      expect(entries()).toEqual(['.installed-plugins.json', 'tools']);
+    });
+
+    // Presence only, under the default name too: strict mode asks whether the
+    // key is there, not what is under it. Whether it should ask for more is
+    // still an open decision.
+    it('an empty metadata object under the default name installs too', async () => {
+      const plugin = await installer({
+        sources: { git: underDefault({}).acquirer },
+        requireMetadata: true,
+      }).install('github:acme/tools');
+
+      expect(plugin.name).toBe('tools');
+    });
+
+    it('a plugin without the key is refused', async () => {
+      const error = await installer({
+        sources: { git: underDefault(undefined).acquirer },
+        requireMetadata: true,
+      })
+        .install('github:acme/tools')
+        .catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(PluginInvalidError);
+      expect((error as Error).code).toBe('PLUGIN_INVALID');
+      expect((error as Error).message).toBe(
+        '"tools" has no "xcli" metadata in its package.json, and this installer requires it'
+      );
+      expect(entries()).toEqual([]);
+    });
+
+    it('a plugin with no package.json is refused as well', async () => {
+      const source = join(tempDir, 'src', 'tools');
+      writePlugin(source, { 'index.js': QUIET });
+
+      const error = await installer({ requireMetadata: true })
+        .install({ type: 'local', dir: source })
+        .catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(PluginInvalidError);
+      expect((error as Error).code).toBe('PLUGIN_INVALID');
+      expect((error as Error).message).toBe(
+        '"tools" has no package.json, so it declares no "xcli" metadata, and this installer ' +
+          'requires it'
+      );
+      expect(entries()).toEqual([]);
+    });
+  });
 });
 
 describe('install — the gate', () => {
