@@ -21,10 +21,11 @@ import {
   removeStaleLeftovers,
   validatePluginName,
 } from './fs-safe.js';
+import { installPluginDependencies } from './dependency-install.js';
 import { acquireGit } from './git.js';
 import { acquireLocal } from './local.js';
 import { readManifest, removeManifestEntry, upsertManifestEntry } from './manifest.js';
-import { acquireNpm } from './npm.js';
+import { acquireNpm, validateNpmRegistry } from './npm.js';
 import { findIndexEntry, loadPluginIndex, loadPluginIndexDocument } from './plugin-index.js';
 import { linkPluginRuntime } from '../plugin-runtime.js';
 import {
@@ -52,6 +53,7 @@ import type {
   PluginSource,
   SourceAcquirer,
   InstalledPlugin,
+  InstalledDependency,
 } from './types.js';
 import { acquireUrl } from './url.js';
 import { verifyPlugin } from './verify.js';
@@ -97,6 +99,21 @@ export interface PluginInstallerOptions {
   io?: InstallIo;
   /** the caller read the access reports and accepts them, for every install */
   yes?: boolean;
+  /**
+   * Install what a plugin declares under `dependencies` in its own
+   * package.json when the plugin is installed — only that list (never its
+   * `devDependencies`, `peerDependencies` or `optionalDependencies`), with
+   * npm's lifecycle scripts disabled, into the plugin's own `node_modules`,
+   * after the access gate. Off by default: the code of those packages runs
+   * with the plugin, and the access report does not read them.
+   */
+  installDependencies?: boolean;
+  /**
+   * The registry npm installs a plugin's dependencies from; by default
+   * whatever the user's npm configuration says. A plugin that came from an
+   * `npm` source naming a `registry` uses that one.
+   */
+  registry?: string;
   /** used for downloads and index lookups; default the global fetch */
   fetch?: typeof fetch;
   /** per program call and download; default 5 minutes */
@@ -127,9 +144,11 @@ export interface InstallOptions {
   timeoutMs?: number;
   /** what to call the plugin, instead of its package's name — a CLI's `--name` */
   name?: string;
+  /** for this call only: install the plugin's `dependencies` (see `PluginInstallerOptions.installDependencies`); default the installer's */
+  installDependencies?: boolean;
 }
 
-export type InstallPhase = 'acquire' | 'verify' | 'gate' | 'place';
+export type InstallPhase = 'acquire' | 'verify' | 'gate' | 'dependencies' | 'place';
 
 export interface InstallProgress {
   phase: InstallPhase;
@@ -195,6 +214,8 @@ export class PluginInstaller {
   private readonly io: InstallIo;
   private readonly yes: boolean;
   private readonly fetch: typeof fetch | undefined;
+  private readonly installDependencies: boolean;
+  private readonly registry: string | undefined;
   private readonly timeoutMs: number;
   private readonly bins: { git: string; npm: string };
   private readonly onProgress: ((event: InstallProgress) => void) | undefined;
@@ -216,6 +237,10 @@ export class PluginInstaller {
     this.io = options.io ?? { input: process.stdin, output: process.stderr };
     this.yes = options.yes === true;
     this.fetch = options.fetch;
+    this.installDependencies = options.installDependencies === true;
+    // Checked as npm would read it: the same rule as an npm source's registry.
+    this.registry =
+      options.registry === undefined ? undefined : validateNpmRegistry(options.registry);
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.bins = { git: options.gitBin ?? 'git', npm: options.npmBin ?? 'npm' };
     this.onProgress = options.onProgress;
@@ -372,6 +397,7 @@ export class PluginInstaller {
           reviewed: options.reviewed,
           io: options.io,
           timeoutMs: options.timeoutMs,
+          installDependencies: options.installDependencies,
         }
       );
       return { plugin, changed: !sameResolved(previous.resolved, plugin.resolved), previous };
@@ -498,6 +524,22 @@ export class PluginInstaller {
     };
     // So the plugin can import the framework and `zod` once it is in place.
     // Nothing is downloaded: the links point at what this process runs with.
+    // What the plugin declares, when asked for: after the gate (a declined
+    // plugin never reaches npm) and after the digest (a local plugin's tree
+    // is its own files), before the move (a failure leaves nothing).
+    let installedDependencies: InstalledDependency[] | undefined;
+    if ((options.installDependencies ?? this.installDependencies) === true) {
+      installedDependencies = await installPluginDependencies(
+        context,
+        {
+          name,
+          stagingDir: context.stagingDir,
+          // An npm source that names a registry: that one is the plugin's.
+          registry: placed.type === 'npm' ? (placed.registry ?? this.registry) : this.registry,
+        },
+        (message) => this.progress('dependencies', message)
+      );
+    }
     const runtime = linkPluginRuntime([this.pluginsDir]);
     const warnings = [
       ...(verify.warnings ?? []),
@@ -517,6 +559,7 @@ export class PluginInstaller {
     // After the gate, so a plugin that is declined costs nothing more. What
     // the plugin declares and nothing put there is said here, on paper, and
     // kept with the plugin: it will fail to load when it imports one of them.
+    // After the step above: what it installed is no longer uninstalled.
     const uninstalled = uninstalledDependencies(context.stagingDir, providedPackageNames());
     if (uninstalled.length) {
       const note = uninstalledDependenciesWarning(name, uninstalled);
@@ -538,6 +581,8 @@ export class PluginInstaller {
       resolved,
       installedAt,
       warnings,
+      // Left out when nothing was installed: the manifest stays as it was.
+      ...(installedDependencies ? { installedDependencies } : {}),
     };
     upsertManifestEntry(this.pluginsDir, plugin);
     return plugin;

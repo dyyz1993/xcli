@@ -210,6 +210,15 @@ export interface PluginCandidate {
   description?: string;
 }
 
+/** A dependency the installer installed into a plugin's own `node_modules`. */
+export interface InstalledDependency {
+  name: string;
+  /** as the plugin declared it */
+  spec: string;
+  /** the exact version npm installed */
+  version: string;
+}
+
 /** What the installer knows about a plugin in the plugins directory. */
 export interface InstalledPlugin {
   /** directory name */
@@ -224,6 +233,11 @@ export interface InstalledPlugin {
   /** ISO time */
   installedAt: string;
   warnings: string[];
+  /**
+   * what was installed into the plugin's own `node_modules` because it
+   * declared it (`installDependencies`); by name, left out when nothing was
+   */
+  installedDependencies?: InstalledDependency[];
 }
 
 /** One package a plugin declares under `dependencies` in its package.json. */

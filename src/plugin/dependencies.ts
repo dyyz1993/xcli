@@ -2,11 +2,12 @@
  * What a plugin declares under `dependencies` in its package.json, and what
  * of that nothing installed.
  *
- * The installer downloads no dependencies (docs/plugin-installer.md): it
- * brings the plugin's own files, and links what this process runs with — the
- * framework and `zod` and the rest — into the plugins directory. A plugin
+ * By default the installer downloads no dependencies (docs/plugin-installer.md):
+ * it brings the plugin's own files, and links what this process runs with —
+ * the framework and `zod` and the rest — into the plugins directory. A plugin
  * that declares a package and imports it fails to load when nobody put the
- * package there. These helpers read what is declared, so the installer can
+ * package there. Given `installDependencies: true`, it installs what is
+ * declared instead (installer/dependency-install.ts). These helpers read what is declared, so the installer can
  * say so at install time and the loader when the import fails. Nothing here
  * writes, downloads or runs anything.
  *
@@ -76,9 +77,8 @@ export function uninstalledDependenciesWarning(
   const list = uninstalled.map((dep) => `${dep.name} ${dep.spec}`).join(', ');
   return (
     `"${name}" declares ${uninstalled.length} dependenc${uninstalled.length === 1 ? 'y' : 'ies'} ` +
-    `that nothing installed: ${list}. The installer downloads no dependencies: a plugin that ` +
-    `imports one of them fails to load unless the plugin brings the package itself or the ` +
-    `product provides it.`
+    `that nothing installed: ${list}. The installer installs a plugin's dependencies only ` +
+    `when it is given installDependencies: true; a plugin that imports one of them fails to load.`
   );
 }
 
@@ -108,8 +108,8 @@ export function missingDependencyHint(error: unknown, pluginDir: string): string
   const declared = readPluginDependencies(pluginDir).some((dep) => dep.name === missing);
   if (!declared) return undefined;
   return (
-    ` ${missing} is declared in this plugin's dependencies, but nothing installed it: ` +
-    `the installer downloads no dependencies. Have the plugin bring the package itself, ` +
-    `or let the product provide it.`
+    ` ${missing} is declared in this plugin's dependencies, but nothing installed it. ` +
+    `Install the plugin again with installDependencies: true, have the plugin bring the ` +
+    `package itself, or let the product provide it.`
   );
 }

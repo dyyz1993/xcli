@@ -53,6 +53,20 @@ export class PluginAcquireError extends PluginInstallerError {
   }
 }
 
+/**
+ * A plugin's dependencies could not be installed (`installDependencies`):
+ * npm failed, a package npm accepted did not arrive, or one arrived as a
+ * link. The cause is attached. Nothing of the plugin landed.
+ */
+export class PluginDependenciesFailedError extends PluginInstallerError {
+  constructor(
+    message: string,
+    readonly cause: unknown
+  ) {
+    super('PLUGIN_DEPENDENCIES_FAILED', message);
+  }
+}
+
 /** A plugin with that name is already installed; `update` or `force` is the way to replace it. */
 export class PluginAlreadyInstalledError extends PluginInstallerError {
   constructor(

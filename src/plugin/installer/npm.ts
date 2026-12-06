@@ -53,13 +53,33 @@ export function validateNpmSpec(spec: string): string {
   return spec;
 }
 
-function validateRegistry(registry: string): string {
+/**
+ * Refuse a registry address that is empty, carries control characters or
+ * starts with `-` (which npm would read as an option). Returns it otherwise.
+ */
+export function validateNpmRegistry(registry: string): string {
   if (registry.length === 0 || hasControlChars(registry) || registry.startsWith('-')) {
     throw new PluginSourceError(
       `Invalid npm source: unusable registry ${JSON.stringify(registry)}`
     );
   }
   return registry;
+}
+
+/**
+ * The environment every npm call of the installer runs with: the user's own,
+ * plus no colour, no update notifier, no audit and no funding notice, and
+ * errors only.
+ */
+export function npmEnvironment(): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    NO_COLOR: '1',
+    npm_config_update_notifier: 'false',
+    npm_config_fund: 'false',
+    npm_config_audit: 'false',
+    npm_config_loglevel: 'error',
+  };
 }
 
 /**
@@ -71,20 +91,12 @@ export function planNpmPack(source: NpmSource, workDir: string): NpmPackPlan {
   const spec = validateNpmSpec(source.spec);
   const args = ['pack', spec, '--json', '--ignore-scripts', '--pack-destination', workDir];
   if (source.registry !== undefined) {
-    args.push('--registry', validateRegistry(source.registry));
+    args.push('--registry', validateNpmRegistry(source.registry));
   }
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    NO_COLOR: '1',
-    npm_config_update_notifier: 'false',
-    npm_config_fund: 'false',
-    npm_config_audit: 'false',
-    npm_config_loglevel: 'error',
-  };
-  return { args, env };
+  return { args, env: npmEnvironment() };
 }
 
-function excerpt(stderr: string): string {
+export function excerpt(stderr: string): string {
   const trimmed = stderr.trim();
   return trimmed.length > STDERR_EXCERPT ? `${trimmed.slice(0, STDERR_EXCERPT)}…` : trimmed;
 }
@@ -129,7 +141,7 @@ function timeoutOf(error: ProcessError): string {
 }
 
 /** The directory npm is run in: the user's, so their `.npmrc` applies as it would on the command line. */
-function npmCwd(workDir: string): string {
+export function npmCwd(workDir: string): string {
   try {
     const cwd = process.cwd();
     return existsSync(cwd) ? cwd : workDir;

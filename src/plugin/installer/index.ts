@@ -54,6 +54,7 @@ export {
   PluginAcquireError,
   PluginAlreadyInstalledError,
   PluginNotInstalledError,
+  PluginDependenciesFailedError,
 } from './errors.js';
 export type {
   PluginSource,
@@ -71,6 +72,7 @@ export type {
   PluginCandidate,
   PluginDependency,
   InstalledPlugin,
+  InstalledDependency,
   InstallIo,
   AcquireContext,
   AcquireResult,
