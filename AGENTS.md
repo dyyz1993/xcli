@@ -158,6 +158,22 @@ WebSocket、输出格式化、脚手架、RC 配置。任何需要插件的 CLI 
   `Scaffold <模板>` 任务是绿的，用的是本仓库 `npm pack` 出来的包；registry 上那份 core 的
   `dist/index.js`、`dist/index.d.ts` 与本机对同一棵树的构建逐字节相同。没盖住的只剩「用 registry 上的
   两个包生成、安装之后那一次 `tsc`」。
+- **`0.23.0` 已发布**（2026-12-06 16:16，tag `v0.23.0` 打在 `a26e0d2`，#39 的合并提交，带 provenance；
+  发布是 `47626864327`）：#36、#37、#38 都在里面。dry run 两个包各一次（`47626652935`、`47626656272`），
+  各只跑了自己的任务。从 registry 核对过，29 项全过：`latest=0.23.0`、gitHead 指向 tag 提交、
+  sha1 / sha512 一致、5 个文件同 0.22.0、173 个导出（0.22.0 的 165 个全在，新增 `PluginDependenciesFailedError`
+  和 7 个依赖 helper）、产物冒烟 15 项对着已装副本全过、15 条行为检查全过（其中 3 项走公网）；依赖开关的
+  5 条新检查先用发布版 0.22.0 逐条证红。发版核对脚本这轮补了三样，都记进了账本：tarball 上 CDN 比元数据
+  晚约 4 分半，脚本要先轮询它；调 `product.mjs` 要带上 CI 传的 `SMOKE_PACKAGE`（少了它 `npm pack undefined`
+  会从 registry 拉一个真叫 `undefined` 的包）；脚本里每次 npm 调用都钉 `--registry`（项目上一级的 `.npmrc`
+  管不到项目里的 `npm install`，机器的用户配置是 npmmirror，会 `ETARGET`）。
+- **`create-xcli` `0.6.0` 已发布**（2026-12-06 16:26，tag `create-xcli-v0.6.0` 打在 `a26e0d2`，带
+  provenance；发布是 `47627769033`）：依赖 `^0.23.0`（lockfile 只动了那一条 specifier）。从 registry
+  核对过，13 项全过：`latest=0.6.0`、gitHead 指向 tag 提交、shasum 一致、空目录 `npm install` 成功；
+  真实的 `npm create xcli@0.6.0 acme-demo -- --template base` 生成的项目依赖 `^0.23.0`，第二次运行
+  什么都不写，生成的项目从 registry 装到 core 0.23.0；前两轮核对里负载在线上（94、65.8，§3 那条线是
+  18），build 和 `--help` 排了一个「等负载降到线下就补跑」的循环，16:42 负载 11.5 时补跑完成：15 项
+  全过，`npm run build` 和 `--help` 都真跑了。
 - 发一个版本 = 推 `v<版本号>` tag，tag 必须指向 `package.json` 里正是这个版本的提交。它触发
   `.github/workflows/publish.yml`，走 npm Trusted Publishing（OIDC）——**没有、也不要配 `NPM_TOKEN`**，
   也不要给 `actions/setup-node` 传 `token`。那份日志里的 `NODE_AUTH_TOKEN: XXXXX-XXXX-…` 是
