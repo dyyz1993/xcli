@@ -3,7 +3,8 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   test: {
     include: ['__tests__/**/*.test.ts', 'packages/*/__tests__/**/*.test.ts'],
-    exclude: ['node_modules/**', 'dist/**'],
+    // `__tests__/live/` reaches the public network: `pnpm run test:live`.
+    exclude: ['node_modules/**', 'dist/**', '__tests__/live/**'],
     testTimeout: 30_000,
     coverage: {
       provider: 'v8',

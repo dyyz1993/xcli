@@ -46,6 +46,29 @@ jobs:
       # The build, used the way a product uses it: see scripts/artifact-smoke.mjs.
       - run: pnpm run test:artifact
 
+  # The installer against the public network: public GitHub, the npm registry
+  # and jsDelivr. Nothing here is served by the job, so it needs no secret and
+  # no token, and a case that cannot reach one of them fails, never skips.
+  # On every pull request like the other jobs. See __tests__/live/.
+  installer-live:
+    name: Installer sources against the public network
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+
+      # The pnpm version comes from "packageManager" in package.json.
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm run test:live
+
   # The built scaffolder, used the way `npm create xcli` runs it, and what it
   # makes then installed, built and run: scripts/artifact-smoke/scaffold.mjs.
   # One template per job, because each installs what its template declares.
