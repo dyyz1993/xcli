@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### 修复
+
+- 插件的默认导出是 `async` 函数时，`loadPlugin` 原来不等它：第一个 `await` 之后注册的命令，在
+  `loadPlugin` / `scanAndLoad` 返回时还不存在；它在 `await` 之后抛出的错误也不算加载失败，而是变成
+  `unhandledRejection`（默认会让 Node 进程退出），扫描时还把它算进 `loaded`。现在加载会等这个函数：
+  它注册的东西在加载返回时都在，它 reject 就是加载失败（`loadPlugin` 抛出，实例状态是 `error`，
+  `scanAndLoad` 把它列在 `failed` 里）。
+- **行为变化**：加载会一直等到默认导出的 promise 落定。一个永远不落定的默认导出，会让它的插件
+  加载不完；以前是不等它、直接往下走。长时间运行的后台工作不要放在默认导出里，放到命令的
+  handler 或 `onLoad` 里去起。
+
 ## [0.21.0] - 2026-12-05
 
 ### 新增
