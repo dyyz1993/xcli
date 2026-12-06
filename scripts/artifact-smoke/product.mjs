@@ -1,7 +1,8 @@
 // The program of a product that depends on the framework by name and keeps
 // its plugins in a directory of its own. artifact-smoke.mjs copies this next
 // to a link to the built package and runs it in a plain Node process.
-import { existsSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as framework from '@dyyz1993/xcli-core';
 
@@ -94,6 +95,60 @@ try {
     "a plugin's fail() fails the run and says why on stderr",
     code === 1 && errored.join('\n').includes('nobody to greet') && !said.join('\n').includes('✅'),
     `exit ${code}; stderr: ${errored.join(' | ').slice(0, 160)}`
+  );
+
+  // A plugin with a dependency of its own. The dependency is a package of the
+  // kit, packed into a tarball here and now: nothing is fetched. Its
+  // postinstall would write a marker file; a correct install runs none of it.
+  const marker = join(pluginsDir, '..', 'postinstall-ran');
+  // Where the dependency's postinstall would write: npm runs with this process's environment.
+  process.env.SMOKE_MARKER = marker;
+  const destination = join(pluginsDir, '..', 'packed');
+  mkdirSync(destination);
+  const packed = spawnSync(
+    'npm',
+    ['pack', process.env.SMOKE_PACKAGE, '--ignore-scripts', '--pack-destination', destination],
+    { encoding: 'utf8', cwd: destination }
+  );
+  const tarball = join(destination, packed.stdout.trim().split('\n').pop());
+  check(
+    'the dependency is packed into a tarball',
+    packed.status === 0 && existsSync(tarball),
+    `${packed.status}; ${packed.stderr.slice(0, 160)}`
+  );
+  const withDependency = join(src, 'dep-plugin');
+  const source = join(pluginsDir, '..', 'dep-plugin-source');
+  cpSync(withDependency, source, { recursive: true });
+  const pkgOf = JSON.parse(readFileSync(join(source, 'package.json'), 'utf8'));
+  writeFileSync(
+    join(source, 'package.json'),
+    JSON.stringify({ ...pkgOf, dependencies: { 'smoke-pad': `file:${tarball}` } }),
+    'utf8'
+  );
+  said.length = 0;
+  const withDeps = new PluginInstaller({ pluginsDir, installDependencies: true });
+  const dependent = await withDeps.install({ type: 'local', dir: source });
+  check(
+    'installing with installDependencies puts the dependency into the plugin and records it',
+    existsSync(join(dependent.path, 'node_modules', 'smoke-pad', 'package.json')) &&
+      dependent.installedDependencies?.[0]?.version === '1.0.0',
+    JSON.stringify(dependent.installedDependencies)
+  );
+  check('lifecycle scripts of the dependency did not run', !existsSync(marker), marker);
+  check(
+    'the disclosure says what came in and that the report did not read it',
+    said
+      .join('\n')
+      .includes('their code runs with the plugin; the access report does not read them'),
+    said.join(' | ').slice(0, 160)
+  );
+  await core.loader.loadPlugin(dependent.path);
+  said.length = 0;
+  const depCode = await core.run(['dep-hello']);
+  check(
+    'the command of the plugin runs code from its dependency',
+    depCode === 0 && said.join('\n').includes('....Hello from the plugin with a dependency'),
+    `exit ${depCode}: ${said.join(' | ').slice(0, 160)}`
   );
 } finally {
   console.log = log;

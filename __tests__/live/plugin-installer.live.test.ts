@@ -7,9 +7,11 @@
  * leaves the machine. This file does. Every address below is public and
  * belongs to somebody else, so when one of them moves the failure names it.
  *
- * Nothing here is executed from what was fetched: the installer copies files
- * and reads source. What gets installed is not a plugin for this framework —
- * the point is getting the files.
+ * Nothing here is executed from what was fetched by the installer: it copies
+ * files and reads source, and what gets installed is not a plugin for this
+ * framework — the point is getting the files. The exception is the
+ * `installDependencies` case at the end: there a plugin of this file
+ * imports minimist from the registry, and only minimist runs.
  *
  * Run by hand with `pnpm run test:live`. A case that cannot reach the network
  * fails; nothing is skipped, so a green run means every public thing answered.
@@ -18,6 +20,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { PassThrough, Writable } from 'node:stream';
 import * as api from '../../src/index.js';
 import type { PluginInstaller } from '../../src/index.js';
@@ -25,6 +28,31 @@ import type { PluginInstaller } from '../../src/index.js';
 const REGISTRY = 'https://registry.npmjs.org';
 
 const EXPRESS_COMMIT = 'cf6722bf89a86905281d9160b6482e08166b5ef0';
+
+/** A plugin that registers one command, which returns what minimist made of its arguments. */
+const NEEDS_MINIMIST = [
+  "import minimist from 'minimist';",
+  'export default function (cli) {',
+  "  cli.createSite({ name: 'needs' }).command('parse', {",
+  "    description: 'Parse',",
+  "    handler: async (args) => ({ success: true, data: minimist(args), message: '', tips: [] }),",
+  '  });',
+  '}',
+  '',
+].join('\n');
+
+/** Loads that plugin in a plain Node process and runs its command with arguments minimist sorts. */
+const RUN_NEEDS_MINIMIST = [
+  "const { pathToFileURL } = await import('node:url');",
+  'let command;',
+  'const cli = { createSite: () => ({ command: (_name, definition) => { command = definition; } }) };',
+  "const plugin = await import(pathToFileURL(process.argv[1] + '/index.js').href);",
+  'await plugin.default(cli);',
+  "const result = await command.handler(['zzz', '-x', '--bool'], {});",
+  'const sorted = result.data._;',
+  'console.log(JSON.stringify({ sorted: sorted.slice().sort() }));',
+  '',
+].join('\n');
 
 /** What the registry says about minimist 1.2.8's tarball. */
 const MINIMIST_INTEGRITY =
@@ -303,6 +331,77 @@ describe.sequential('the installer against the public network', () => {
     expect(plugin.name, `${source}: name`).toBe('local-source');
     expect(plugin.path, `${source}: path`).toBe(join(pluginsDir, 'local-source'));
     expect(existsSync(join(plugin.path, 'index.js')), `${source}: index.js`).toBe(true);
+  }, 180_000);
+
+  // ---- a plugin's dependencies, from the public registry ----
+
+  /** A plugin of this file that needs minimist; `spec` is what it declares. */
+  function needing(spec: string | undefined): string {
+    const source = join(work, `needs-minimist-${serial++}`);
+    mkdirSync(source);
+    writeFileSync(join(source, 'index.js'), NEEDS_MINIMIST);
+    writeFileSync(
+      join(source, 'package.json'),
+      JSON.stringify({
+        name: 'needs-minimist',
+        version: '1.0.0',
+        type: 'module',
+        ...(spec ? { dependencies: { minimist: spec } } : {}),
+      })
+    );
+    return source;
+  }
+
+  it('installDependencies: the dependency a plugin declares comes from the registry, and its code runs', async () => {
+    const dependent = new api.PluginInstaller({
+      pluginsDir,
+      installDependencies: true,
+      registry: REGISTRY,
+      io: quiet(),
+    });
+    const plugin = await dependent.install({ type: 'local', dir: needing('1.2.8') });
+
+    expect(
+      JSON.parse(
+        readFileSync(join(plugin.path, 'node_modules', 'minimist', 'package.json'), 'utf8')
+      ).version,
+      `${REGISTRY} minimist@1.2.8: the version on disk`
+    ).toBe('1.2.8');
+    expect(
+      plugin.installedDependencies,
+      `${REGISTRY} minimist@1.2.8: installedDependencies`
+    ).toEqual([{ name: 'minimist', spec: '1.2.8', version: '1.2.8' }]);
+    expect(
+      plugin.warnings,
+      `${REGISTRY} minimist@1.2.8: no dependency is left uninstalled`
+    ).toEqual([]);
+
+    // A fresh process, plain Node: the plugin imports minimist and parses with it.
+    const run = spawnSync(
+      process.execPath,
+      ['--input-type=module', '-e', RUN_NEEDS_MINIMIST, plugin.path],
+      { encoding: 'utf8', cwd: work }
+    );
+    expect(run.status, `the plugin in a fresh process: exit ${run.status}; ${run.stderr}`).toBe(0);
+    expect(JSON.parse(run.stdout), 'what the command returned').toEqual({
+      sorted: ['--bool', '-x', 'zzz'],
+    });
+  }, 180_000);
+
+  it('without the switch the same plugin installs with nothing, and says so', async () => {
+    const plugin = await target().install({ type: 'local', dir: needing('1.2.8') }, { yes: true });
+
+    expect(
+      existsSync(join(plugin.path, 'node_modules')),
+      `${REGISTRY} minimist@1.2.8: node_modules`
+    ).toBe(false);
+    expect(
+      plugin.installedDependencies,
+      `${REGISTRY} minimist@1.2.8: installedDependencies`
+    ).toBeUndefined();
+    expect(plugin.warnings.join('\n'), `${REGISTRY} minimist@1.2.8: the warning`).toMatch(
+      /declares 1 dependency that nothing installed: minimist 1\.2\.8/
+    );
   }, 180_000);
 
   it('a kind a product registered: a tarball from the npm registry, as data', async () => {

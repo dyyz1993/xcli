@@ -66,8 +66,9 @@ const IMPORTS_LEFT_PAD_TS =
   "import leftPad from 'left-pad';\nexport default function (cli: unknown) { return leftPad('x', 5); }\n";
 
 const HINT =
-  " left-pad is declared in this plugin's dependencies, but nothing installed it: the installer " +
-  'downloads no dependencies. Have the plugin bring the package itself, or let the product provide it.';
+  " left-pad is declared in this plugin's dependencies, but nothing installed it. Install the " +
+  'plugin again with installDependencies: true, have the plugin bring the package itself, or ' +
+  'let the product provide it.';
 
 /** What the error of a plugin that imports a missing package looks like; which loader took it decides the code. */
 const MISSING = {

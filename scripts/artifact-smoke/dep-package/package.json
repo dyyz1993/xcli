@@ -1,0 +1,8 @@
+{
+  "name": "smoke-pad",
+  "version": "1.0.0",
+  "main": "index.js",
+  "scripts": {
+    "postinstall": "node -e \"require('fs').writeFileSync(process.env.SMOKE_MARKER || '/smoke-marker-should-not-exist', 'ran')\""
+  }
+}
