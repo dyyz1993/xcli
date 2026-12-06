@@ -74,8 +74,8 @@ function brings(dir: string, name: string): void {
 const installer = (io: InstallIo): PluginInstaller => new PluginInstaller({ pluginsDir, io });
 
 const WARNING =
-  'The installer downloads no dependencies: a plugin that imports one of them fails to load ' +
-  'unless the plugin brings the package itself or the product provides it.';
+  "The installer installs a plugin's dependencies only when it is given installDependencies: " +
+  'true; a plugin that imports one of them fails to load.';
 
 describe('install — dependencies nothing installed', () => {
   it('warns about what the plugin declares: returned, written, and kept in the manifest; nothing is downloaded', async () => {

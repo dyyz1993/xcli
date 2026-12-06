@@ -92,6 +92,12 @@ WebSocket、输出格式化、脚手架、RC 配置。任何需要插件的 CLI 
 契约与示例：`docs/plugin-installer.md`、`docs/plugin-system.md`。端到端用例（真 http、真 git 服务）：
 `__tests__/plugin/installer/e2e.test.ts`。出公网的用例（真 GitHub、真 npm registry、真 https CDN）在
 `__tests__/live/`，不在默认的 `pnpm run test` 里，见 §3 的 `pnpm run test:live`。
+- 安装器默认**不下载插件自己声明的依赖**；传 `installDependencies: true`（安装器的，或单次调用的）时，
+  在闸门之后、落盘之前用 npm 把 `dependencies` 装进插件自己的 `node_modules`（脚本全禁用、不装宿主已提供的、
+  不装链接、插件自带 `node_modules` 的不动；失败抛 `PluginDependenciesFailedError`，插件不落地；装了什么记在
+  `installedDependencies`）。`registry` 选项指定 npm 从哪装。实现和说明在
+  `src/plugin/installer/dependency-install.ts`，用例在 `__tests__/plugin/installer/dependency-install.test.ts`
+  （真 npm，不出网）；**默认关闭**是因为这些包的代码会随插件运行，而访问面报告没读过它们。
 - 安装器**不下载插件自己声明的依赖**，但现在说出来（2026-12-06）：访问面报告多一个 `dependencies`
   字段和一行 `Dependencies:`；`install` 在闸门之后对「声明了、既没人提供、插件自己也没带」的包各给
   一条警告（`InstalledPlugin.warnings` 和清单里）；`inspect` 多返回 `uninstalledDependencies`；
@@ -102,7 +108,8 @@ WebSocket、输出格式化、脚手架、RC 配置。任何需要插件的 CLI 
 ### ③ CI — 已做（PR #3、#9、#14；#14 的提交随 #18 进的 `master`）
 
 - PR 和 push：Node 20 / 22 / 24 各跑 `build`、`typecheck`、`lint`、`test`，最后跑 `test:artifact`——
-  用 `dist/` 在纯 Node 进程里加载 TS / ESM / CJS 三种插件。Vitest 读不到 `dist/`，产物只能这样验。
+  用 `dist/` 在纯 Node 进程里加载 TS / ESM / CJS 三种插件，再用 `installDependencies: true` 装一个带依赖的
+  插件（依赖是当场 `npm pack` 的 tarball，不出网）并运行它的命令。Vitest 读不到 `dist/`，产物只能这样验。
 - 同一次 CI 还有五个 `Scaffold <模板>` 任务（PR #21）：用构建出的 `create-xcli` 生成项目，第二次必须
   拒绝且什么都不写，`npm install`（框架用本仓库 `npm pack` 出来的包，不从 registry 取），再
   `npm run build`（插件模板改为类型检查）和 `node <bin> --help`。脚本是

@@ -335,6 +335,88 @@ Whatever a kind throws, the installer discards the staging directory.
 Registering under a built-in's name replaces it — to route `npm` through a
 proxy of your own, for instance.
 
+## A plugin's dependencies
+
+Off by default, the installer installs nothing a plugin declares under
+`dependencies`: what is declared is reported (above), and a plugin that
+imports one of them fails to load. A product that wants them installed says
+so:
+
+```typescript
+// For every install, update and installAll of this installer
+const installer = new PluginInstaller({
+  pluginsDir,
+  installDependencies: true,
+  registry: 'https://registry.npmjs.org', // where npm installs them from; optional
+});
+
+// Or for one call only: the call's word outranks the installer's
+await installer.install(source, { installDependencies: true });
+await installer.update('greet', { installDependencies: true });
+```
+
+What the switch does, when a plugin declares something:
+
+- **Only `dependencies`.** `devDependencies`, `peerDependencies` and
+  `optionalDependencies` are never installed.
+- **Only what the host does not provide.** A package among the framework and
+  the packages it runs with (`zod` included) is never installed a second
+  time: the plugin imports the copy this process runs.
+- **After the access gate.** A plugin the gate refuses never reaches npm.
+- **By npm, with lifecycle scripts disabled** (`--ignore-scripts`): no
+  `preinstall`, `install` or `postinstall` script of any installed package
+  runs, at any depth. Transitive dependencies come as npm resolves them,
+  their optional packages included.
+- **Into the plugin's own `node_modules`, as plain files.** A dependency npm
+  would install as a link (a `file:` directory, a `link:` spec) is refused:
+  the install fails with `PluginDependenciesFailedError`. A failure of any
+  kind installs nothing — the plugin does not land, as with every other
+  failure.
+- **Never over what the plugin brought.** A plugin whose directory already
+  has a `node_modules` is left alone: it brought what it has, and npm is not
+  run for it.
+- **At the versions the plugin locked.** When the plugin ships a
+  `package-lock.json` or an `npm-shrinkwrap.json`, npm honours it as it would
+  on `npm install`: a locked version is installed as long as it still
+  satisfies the range in `dependencies`; one that no longer does is resolved
+  again. The plugin's own lock file is never modified. Without one, the
+  declared ranges resolve at install time — what npm's registry says on the
+  day. None of
+  npm's own lock files are kept inside the plugin: they describe the scratch
+  manifest, in a directory that does not exist once the plugin has landed.
+  `installedDependencies`, on the plugin and in the manifest, is the record
+  of what was installed.
+- The plugin's own `package.json` is never modified: npm is given a scratch
+  manifest with exactly the wanted packages. One line says what is coming in
+  before npm runs — `Installing <n> dependencies of "<plugin>": … — their
+  code runs with the plugin; the access report does not read them.` — and a
+  progress event of the new phase `dependencies` is emitted, between `gate`
+  and `place`.
+
+The registry is the installer's `registry`, or — when the plugin came from
+an `npm` source that names one — that one. Without either, npm uses whatever
+the user's npm configuration says, and runs in the user's working directory
+so that their `.npmrc` applies. It is checked as an `npm` source's registry
+is: empty, or starting with `-`, is refused.
+
+What was installed is recorded on the plugin and in the manifest, with the
+exact version npm put there:
+
+```typescript
+const plugin = await installer.install(source);
+plugin.installedDependencies; // [{ name: 'left-pad', spec: '^1.3.0', version: '1.3.0' }]
+// left out (undefined) when nothing was installed
+```
+
+An `update` installs the dependencies again, and the record follows.
+
+**What this means for safety.** The code of those packages runs with the
+plugin, with everything the plugin can do, as soon as the plugin imports it.
+The access report reads the plugin's own files, not those packages: a report
+that says `low` says nothing about them. That is why the switch is off by
+default, and why it belongs to a product that has decided to trust the
+plugins it installs with it — not to a default.
+
 ## Updating, removing, listing
 
 ```typescript
@@ -370,15 +452,17 @@ without matching on message text:
 | `PluginNotInstalledError`               | `PLUGIN_NOT_INSTALLED`                | nothing to update or remove under that name                                            |
 | `PluginAccessConfirmationRequiredError` | `PLUGIN_ACCESS_CONFIRMATION_REQUIRED` | the gate needs an answer nobody can give here; the report is on `error.report`         |
 | `PluginAccessDeclinedError`             | `PLUGIN_ACCESS_DECLINED`              | the report was shown and the person said no                                            |
+| `PluginDependenciesFailedError`         | `PLUGIN_DEPENDENCIES_FAILED`          | a plugin's dependencies could not be installed (`installDependencies`); the cause is on `error.cause` |
 
 ## What the installer does not do
 
 - It runs no build scripts: a plugin that has to be built must arrive built.
-- It downloads no dependencies. What a plugin may need from the framework —
-  the framework itself and the packages it runs with, `zod` among them — is
-  reachable from the plugins directory as links to the copies this process
-  runs. Anything else a plugin imports is its own to bring, or the product's
-  to provide.
+- It downloads no dependencies — unless it is asked to. What a plugin may
+  need from the framework — the framework itself and the packages it runs
+  with, `zod` among them — is reachable from the plugins directory as links
+  to the copies this process runs. Anything else a plugin imports is its own
+  to bring, the product's to provide, or installed by the installer when it
+  is given `installDependencies: true` ("A plugin's dependencies" below).
   What that means for a plugin is said where it can be seen, and nothing is
   downloaded either way:
 
@@ -394,8 +478,9 @@ without matching on message text:
     that is one plugin (left out for a source that holds several).
   - `loadPlugin` fails with `Cannot find package '…'` when the plugin imports
     one of them anyway; the error then adds that the package is declared in
-    the plugin's `dependencies` and nothing installed it. `scanAndLoad` shows
-    that message in its `failed` list.
+    the plugin's `dependencies` and nothing installed it, and names
+    `installDependencies: true` as the way to have it installed.
+    `scanAndLoad` shows that message in its `failed` list.
 
   `readPluginDependencies`, `uninstalledDependencies` and `providedPackageNames`
   are exported for a product that wants to act on the list — by installing

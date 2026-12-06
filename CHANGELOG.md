@@ -9,6 +9,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 新增
 
+- 安装器可以安装插件在 `package.json` 的 `dependencies` 里声明的东西了，**默认关闭**（不传开关时和以前
+  完全一样）：`PluginInstallerOptions.installDependencies: true`，或单次调用的
+  `InstallOptions.installDependencies`（`install` / `installAll` / `update`，后者在传了的时候转交）。开着时，
+  在访问闸门**之后**、插件落盘**之前**，用 npm 把声明的包装进插件自己的 `node_modules`：
+  - 只装 `dependencies`；`devDependencies`、`peerDependencies`、`optionalDependencies` 永远不装。
+  - 宿主提供的包（框架和它运行时依赖的那些，`zod` 在内）不装第二份，插件 import 到的是正在运行的那份。
+  - npm 的生命周期脚本全部禁用（`--ignore-scripts`），任何一层都没有脚本会跑；传递依赖按 npm 的解析来。
+  - 装成链接的依赖（`file:` 目录、`link:`）被拒绝；插件目录里已经有 `node_modules` 的不动，也不调 npm。
+  - 失败抛 `PluginDependenciesFailedError`（`PLUGIN_DEPENDENCIES_FAILED`，`cause` 是 npm 的 `ProcessError`），
+  插件不落地；npm 的 stderr 说得出原因时（E404、E401/E403、网络、超时）错误用话说出来。
+  - 装了什么记在 `InstalledPlugin.installedDependencies`（`[{ name, spec, version }]`，`version` 是 npm 装上的
+    确切版本）和清单里；什么都没装时没有这个字段。
+  - 进度多一个阶段 `dependencies`（在 `gate` 和 `place` 之间）；npm 跑之前输出一行说明：这些包的代码会随插件
+    运行，访问面报告没有读过它们。
+  - `PluginInstallerOptions.registry`：npm 从哪个 registry 装插件的依赖；插件来自带 `registry` 的 `npm` 来源
+    时用那个。校验和 `npm` 来源的 registry 相同。
+  - 插件自己带 `package-lock.json` 或 `npm-shrinkwrap.json` 时，按 npm 自己的规矩沿用：锁定的版本只要还满足
+    `dependencies` 里声明的范围就装它（实测 npm 10：范围 `^1.2.0` 配钉在 1.2.5 的锁，装到 1.2.5），不再满足的
+    重新解析（范围改成 `^1.2.6`，装到 1.2.8）。锁文件被原样拿去给 npm 参考（绝不改动）；没有时，声明的范围按
+    安装那天的 registry 解析。npm 自己的锁文件（`node_modules/.package-lock.json`
+    和 scratch 目录里的 `package-lock.json`）**不留在插件里**——它们描述的是一个装完就消失的 scratch
+    manifest；装了什么以 `installedDependencies` 为准。
+  - npm 的 `--prefix` 用 scratch 目录的**真实路径**（`realpathSync`）：路径里有符号链接时（macOS 的
+    `/tmp/…`、软链的插件目录），npm 写的锁文件键会向上爬出目录树（实测 npm 10：键形如
+    `../../../private/tmp/…` 而不是 `node_modules/<package>`）；真实路径下是好的。
+  - **为什么默认关闭**：这些包的代码会随插件运行，而访问面报告读的是插件自己的文件、不是这些包——报告说
+    `low`，对它们什么也没说。
+  用例：`__tests__/plugin/installer/dependency-install.test.ts`（真 npm，不出网，依赖是当场 `npm pack` 出来的
+  tarball）；公网用例和产物冒烟各加了一组。
 - 安装器不下载插件自己声明的依赖，这一点以前只写在文档里：一个 `package.json` 里写着
   `"dependencies": { "left-pad": "^1.3.0" }`、入口文件又 import 了它的插件，装得上、不警告、清单里也
   没有痕迹，直到 `loadPlugin` 报 `Cannot find package 'left-pad' imported from …`。现在同样的信息出现在

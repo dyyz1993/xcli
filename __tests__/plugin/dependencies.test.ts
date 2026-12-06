@@ -157,8 +157,8 @@ describe('uninstalledDependenciesWarning', () => {
   it('names each package and says why, in the singular and in the plural', () => {
     expect(uninstalledDependenciesWarning('greet', [{ name: 'left-pad', spec: '^1.3.0' }])).toBe(
       '"greet" declares 1 dependency that nothing installed: left-pad ^1.3.0. The installer ' +
-        'downloads no dependencies: a plugin that imports one of them fails to load unless the ' +
-        'plugin brings the package itself or the product provides it.'
+        "installs a plugin's dependencies only when it is given installDependencies: true; a " +
+        'plugin that imports one of them fails to load.'
     );
     expect(
       uninstalledDependenciesWarning('greet', [
@@ -167,8 +167,8 @@ describe('uninstalledDependenciesWarning', () => {
       ])
     ).toBe(
       '"greet" declares 2 dependencies that nothing installed: @scope/nope ^1.0.0, left-pad ^1.3.0. ' +
-        'The installer downloads no dependencies: a plugin that imports one of them fails to load ' +
-        'unless the plugin brings the package itself or the product provides it.'
+        "The installer installs a plugin's dependencies only when it is given " +
+        'installDependencies: true; a plugin that imports one of them fails to load.'
     );
   });
 });
@@ -207,8 +207,9 @@ describe('missingPackageName and missingDependencyHint', () => {
     expect(
       missingDependencyHint(new Error("Cannot find package 'left-pad' imported from a"), dir)
     ).toBe(
-      " left-pad is declared in this plugin's dependencies, but nothing installed it: the installer " +
-        'downloads no dependencies. Have the plugin bring the package itself, or let the product provide it.'
+      " left-pad is declared in this plugin's dependencies, but nothing installed it. Install the " +
+        'plugin again with installDependencies: true, have the plugin bring the package itself, or ' +
+        'let the product provide it.'
     );
     expect(missingDependencyHint(new Error("Cannot find module '@scope/tools'"), dir)).toContain(
       ' @scope/tools is declared'

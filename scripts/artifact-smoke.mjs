@@ -7,7 +7,9 @@
  * The unit tests run the sources under Vitest, where every `.js` a test
  * imports goes through Vite and `require()` does not exist, and nothing there
  * reads `dist/`. This reads `dist/`: a TypeScript plugin, an ESM one, a
- * CommonJS one, and a plugins directory whose path has a space and a "#" in it.
+ * CommonJS one, a plugins directory whose path has a space and a "#" in it,
+ * and a plugin whose dependency the installer installs when asked to (a
+ * tarball packed at run time; nothing leaves the machine).
  *
  *    pnpm run build && pnpm run test:artifact
  */
@@ -59,6 +61,7 @@ try {
       EXPECTED_VERSION: pkg.version,
       PLUGINS_DIR: join(home, 'acme plugins #1'),
       SRC: join(kit, 'plugins'),
+      SMOKE_PACKAGE: join(kit, 'dep-package'),
     },
     encoding: 'utf8',
   });
