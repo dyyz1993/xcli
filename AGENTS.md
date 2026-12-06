@@ -91,11 +91,13 @@ WebSocket、输出格式化、脚手架、RC 配置。任何需要插件的 CLI 
   都在里面。从 registry 核对过：tarball 的 sha1 / sha512 与 registry 一致，5 个文件，0.20.0 的 164 个
   导出都在（多了一个 `CORE_VERSION`），装进干净目录跑产物冒烟 10 项全过，用它生成的项目从 registry
   装到 0.21.0、能构建、能跑。发布后 npm 花了约 4 分钟才可见，比前两次慢。
-- **`create-xcli` `0.4.0`：tag 已推，发布没成**。tag `create-xcli-v0.4.0` 打在 `bae92d7`；那次运行
-  （`47529909633`）走到 Publish 时 npm 答 `404 Not Found - PUT …/create-xcli`（"could not be found or
-  you do not have permission"）——npm 上还没给这个包配 Trusted Publisher 时就是这样，不是 403。配好之后
-  `gh run rerun 47529909633 --repo dyyz1993/xcli --failed` 重跑那一个任务，tag 不用动；发完把这一条
-  改掉。
+- **`create-xcli` `0.4.0` 已发布**（2026-12-06 09:50，tag `create-xcli-v0.4.0` 打在 `bae92d7`，带 provenance）。
+  它是这个包第一个能从 npm 装上的版本（0.1.0–0.3.0 的依赖是 `workspace:*`，装不上）。第一次发布尝试
+  因 npm 上没配 Trusted Publisher 被 `404` 拒；2026-12-06 上午配好 Trusted Publisher（网页自动化，
+  owner 完成了两次 2FA 验证）后 `gh run rerun 47529909633` 重跑即过。**注意：保存 Trusted Publisher
+  这一步 npm 也要再验一次 2FA，且首次提交就会触发**——CI 的 OIDC 发布本身不要 OTP。从 registry 核对过：
+  `latest=0.4.0`、provenance 在、gitHead 指向 tag 提交、shasum 与 dry-run 一致，空目录
+  `npm install create-xcli@0.4.0` 成功。
 - 发一个版本 = 推 `v<版本号>` tag，tag 必须指向 `package.json` 里正是这个版本的提交。它触发
   `.github/workflows/publish.yml`，走 npm Trusted Publishing（OIDC）——**没有、也不要配 `NPM_TOKEN`**，
   也不要给 `actions/setup-node` 传 `token`。那份日志里的 `NODE_AUTH_TOKEN: XXXXX-XXXX-…` 是
@@ -149,7 +151,8 @@ WebSocket、输出格式化、脚手架、RC 配置。任何需要插件的 CLI 
   `generate` 的 `targetDir` **就是项目目录**，往同一个目录生成两次，第二次全算"覆盖"、`files` 为空。
 - browser 模板生成的 `src/commands/index.ts` 曾一直被截断到第 16 行、编译不过（模板字符串里有个没转义
   的反引号），是端到端第一次跑时发现的。
-- npm 上现有的 `create-xcli` 全都装不上；修好的 `0.4.0` 的 tag 已推，等 npm 上的 Trusted Publisher（§2④）。
+- npm 上 0.1.0–0.3.0 装不上（`workspace:*` 依赖）；修好的 `0.4.0` 已发布（2026-12-06，§2④），
+  `npm create xcli@latest` 从此可用。
 
 ## 3. 日常工作方式
 
