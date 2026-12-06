@@ -44,8 +44,9 @@ export interface PluginPackage {
 
 /**
  * The `name`, `version` and `description` of the package.json in `dir`;
- * undefined without a readable one. With `metadataField`, also what that
- * field holds — a product's own key for what it wants to know about a plugin.
+ * undefined without a readable one that is an object (`{…}`, not `[…]`).
+ * With `metadataField`, also what that field holds — a product's own key for
+ * what it wants to know about a plugin.
  */
 export function readPluginPackage(
   dir: string,
@@ -55,7 +56,7 @@ export function readPluginPackage(
   if (!existsSync(file)) return undefined;
   try {
     const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'));
-    if (parsed === null || typeof parsed !== 'object') return undefined;
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
     const pkg = parsed as Record<string, unknown>;
     const pick = (key: string): string | undefined =>
       typeof pkg[key] === 'string' && pkg[key] ? (pkg[key] as string) : undefined;
@@ -104,9 +105,13 @@ export interface FindCandidatesOptions {
  * The plugins a directory holds.
  *
  * When the root is a plugin itself, that one is the answer and nothing below
- * it is looked at. Otherwise the directories below are searched, breadth
+ * it is looked at: the source names that directory, so an entry file is
+ * enough for it. Otherwise the directories below are searched, breadth
  * first, without following symlinks and without descending into a plugin
  * that was found (its subdirectories belong to it) or into the skipped ones.
+ * A directory found there was not named by anyone, so it has to be a package
+ * to count: an entry file, and a `package.json` of its own that parses.
+ * A package's `lib` or `src` directory is not a plugin.
  *
  * `subdir` is `/`-separated and relative to the root; `''` for the root.
  * The answer is sorted by name, whatever depth each was found at.
@@ -135,7 +140,7 @@ export function findPluginCandidates(
         if (entry.name.startsWith('.') || SKIP.has(entry.name)) continue;
         const childSubdir = subdir ? `${subdir}/${entry.name}` : entry.name;
         const child = { dir: join(dir, entry.name), subdir: childSubdir };
-        if (isPluginRoot(child.dir)) {
+        if (isPluginRoot(child.dir) && readPluginPackage(child.dir)) {
           found.push({
             name: nameOf(child.dir, childSubdir),
             subdir: childSubdir,

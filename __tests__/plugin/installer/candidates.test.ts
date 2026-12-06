@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import {
   findPluginCandidates,
   isPluginRoot,
@@ -33,6 +33,13 @@ function files(...relative: string[]): void {
   }
 }
 
+function writeFiles(dir: string, files: Record<string, string>): void {
+  for (const [relative, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(tempDir, dir, relative)), { recursive: true });
+    writeFileSync(join(tempDir, dir, relative), content);
+  }
+}
+
 const names = (found: { name: string; subdir: string }[]): string[] =>
   found.map((c) => (c.subdir ? `${c.name}@${c.subdir}` : c.name));
 
@@ -61,6 +68,9 @@ describe('readPluginPackage', () => {
   });
 
   it('ignores fields that are not strings, and is undefined without a readable package.json', () => {
+    expect(readPluginPackage(plugin('d'))).toBeUndefined();
+    writeFileSync(join(tempDir, 'd', 'package.json'), '[]');
+    expect(readPluginPackage(join(tempDir, 'd'))).toBeUndefined();
     const dir = plugin('a', { name: 42, version: '', private: true });
     expect(readPluginPackage(dir)).toEqual({});
     expect(readPluginPackage(plugin('b'))).toBeUndefined();
@@ -71,9 +81,56 @@ describe('readPluginPackage', () => {
 });
 
 describe('findPluginCandidates', () => {
+  it('is the root itself with an entry file alone: the source names it, so it needs no package.json', () => {
+    plugin('');
+    plugin('nested/inner', { name: 'inner' });
+
+    expect(findPluginCandidates(tempDir)).toEqual([
+      { name: basename(tempDir), subdir: '', version: undefined, description: undefined },
+    ]);
+  });
+
+  it('does not take the lib directory of a package that is no plugin: it has no package.json of its own', () => {
+    files('package.json');
+    plugin('lib');
+    plugin('lib/utils');
+
+    expect(findPluginCandidates(tempDir)).toEqual([]);
+  });
+
+  it('does not list the source directory of a package that has no entry file of its own', () => {
+    files('package.json');
+    plugin('packages/alpha', { name: 'alpha', version: '1.0.0' });
+    plugin('packages/beta', { name: 'beta', version: '2.0.0' });
+    writeFiles('packages/gamma', { 'package.json': JSON.stringify({ name: 'gamma' }) });
+    plugin('packages/gamma/src');
+
+    expect(names(findPluginCandidates(tempDir))).toEqual([
+      'alpha@packages/alpha',
+      'beta@packages/beta',
+    ]);
+  });
+
+  it('a directory below the root with an entry file and a package.json is a candidate', () => {
+    files('package.json');
+    plugin('lib', { name: '@acme/lib', version: '3.0.0' });
+
+    expect(findPluginCandidates(tempDir)).toEqual([
+      { name: 'lib', subdir: 'lib', version: '3.0.0', description: undefined },
+    ]);
+  });
+
+  it('a package.json that does not parse does not make a directory a candidate', () => {
+    plugin('broken');
+    writeFileSync(join(tempDir, 'broken', 'package.json'), '{not json');
+    plugin('array');
+    writeFileSync(join(tempDir, 'array', 'package.json'), '[1]');
+
+    expect(findPluginCandidates(tempDir)).toEqual([]);
+  });
   it('is the root itself when the root is a plugin, and looks no further', () => {
     plugin('', { name: 'root', version: '0.1.0' });
-    plugin('nested/inner');
+    plugin('nested/inner', { name: 'inner' });
 
     expect(findPluginCandidates(tempDir)).toEqual([
       { name: 'root', subdir: '', version: '0.1.0', description: undefined },
@@ -81,10 +138,10 @@ describe('findPluginCandidates', () => {
   });
 
   it('finds the plugins below the root, whatever their depth, and sorts them by name', () => {
-    plugin('zeta');
-    plugin('packages/beta');
-    plugin('packages/alpha');
-    plugin('packages/alpha/inner-should-not-count');
+    plugin('zeta', { name: 'zeta' });
+    plugin('packages/beta', { name: 'beta' });
+    plugin('packages/alpha', { name: 'alpha' });
+    plugin('packages/alpha/inner-should-not-count', { name: 'inner-should-not-count' });
 
     const found = findPluginCandidates(tempDir);
 
@@ -92,8 +149,8 @@ describe('findPluginCandidates', () => {
   });
 
   it('does not descend into a plugin it found: its subdirectories belong to it', () => {
-    plugin('packages/a');
-    plugin('packages/a/lib');
+    plugin('packages/a', { name: 'a' });
+    plugin('packages/a/lib', { name: 'lib' });
 
     expect(names(findPluginCandidates(tempDir))).toEqual(['a@packages/a']);
   });
@@ -103,17 +160,17 @@ describe('findPluginCandidates', () => {
       plugin(`${skip}/x`);
     }
     plugin('.hidden/x');
-    plugin('real');
+    plugin('real', { name: 'real' });
 
     expect(names(findPluginCandidates(tempDir))).toEqual(['real@real']);
   });
 
   it('names a plugin after its package without the scope, else after its directory', () => {
     plugin('packages/tools', { name: '@acme/tools', version: '2.0.0', description: 'Does things' });
-    plugin('plain');
+    plugin('plain', { version: '0.0.1' });
 
     expect(findPluginCandidates(tempDir)).toEqual([
-      { name: 'plain', subdir: 'plain', version: undefined, description: undefined },
+      { name: 'plain', subdir: 'plain', version: '0.0.1', description: undefined },
       {
         name: 'tools',
         subdir: 'packages/tools',
@@ -124,7 +181,7 @@ describe('findPluginCandidates', () => {
   });
 
   it('does not follow symbolic links', () => {
-    const real = plugin('real');
+    const real = plugin('real', { name: 'real' });
     mkdirSync(join(tempDir, 'link-here'));
     symlinkSync(real, join(tempDir, 'link-here', 'linked'), 'dir');
 
@@ -132,10 +189,17 @@ describe('findPluginCandidates', () => {
   });
 
   it('looks only as deep as maxDepth', () => {
-    plugin('a/b/c/deep');
+    plugin('a/b/c/deep', { name: 'deep' });
 
     expect(findPluginCandidates(tempDir, { maxDepth: 3 })).toEqual([]);
     expect(names(findPluginCandidates(tempDir, { maxDepth: 4 }))).toEqual(['deep@a/b/c/deep']);
+  });
+
+  it('goes on below a directory that has an entry file but no package.json', () => {
+    plugin('holder');
+    plugin('holder/inner', { name: 'inner' });
+
+    expect(names(findPluginCandidates(tempDir))).toEqual(['inner@holder/inner']);
   });
 
   it('is empty for a root that does not exist', () => {
