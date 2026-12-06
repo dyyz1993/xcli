@@ -137,10 +137,11 @@ WebSocket、输出格式化、脚手架、RC 配置。任何需要插件的 CLI 
   构建，见下）：`latest=0.5.0`、gitHead 指向 tag 提交、shasum 与发布日志一致、空目录 `npm install`
   成功；真实的 `npm create xcli@0.5.0 acme-demo -- --template base` 生成的项目依赖 `^0.22.0`，第二次
   运行什么都不写，生成的项目从 registry 装到 core 0.22.0；`npm create xcli@latest` 也照 README 跑了
-  一遍。**没做的**：生成的项目的 `npm run build` 和 `--help` 这次没在本机跑（1 分钟负载 27，过了 §3
-  那条线）。能顶上的一部分：同一个提交 CI 的五个 `Scaffold <模板>` 任务是绿的，用的是本仓库
-  `npm pack` 出来的包；registry 上那份 core 的 `dist/index.js`、`dist/index.d.ts` 与本机对同一棵树的
-  构建逐字节相同。没盖住的只剩「用 registry 上的两个包生成、安装之后那一次 `tsc`」。
+  一遍。**没做的**：生成的项目的 `npm run build` 和 `--help` 这次没在本机跑（两次都过了 §3 那条线：
+  1 分钟负载 27；稍后降到 13 时交换区还占 10 GB）。能顶上的一部分：同一个提交 CI 的五个
+  `Scaffold <模板>` 任务是绿的，用的是本仓库 `npm pack` 出来的包；registry 上那份 core 的
+  `dist/index.js`、`dist/index.d.ts` 与本机对同一棵树的构建逐字节相同。没盖住的只剩「用 registry 上的
+  两个包生成、安装之后那一次 `tsc`」。
 - 发一个版本 = 推 `v<版本号>` tag，tag 必须指向 `package.json` 里正是这个版本的提交。它触发
   `.github/workflows/publish.yml`，走 npm Trusted Publishing（OIDC）——**没有、也不要配 `NPM_TOKEN`**，
   也不要给 `actions/setup-node` 传 `token`。那份日志里的 `NODE_AUTH_TOKEN: XXXXX-XXXX-…` 是
