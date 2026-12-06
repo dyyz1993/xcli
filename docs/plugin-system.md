@@ -473,13 +473,14 @@ const pathHandle = await pathHost.load('/abs/path/to/my-plugin/index.ts');
 ```typescript
 import { PluginLoader } from '@dyyz1993/xcli-core';
 
-const loader = new PluginLoader();
+// The loader takes the Core, as in "Manual Loading" above
+const loader = new PluginLoader(core);
 
-// Load plugin
-loader.loadPlugin('./plugins/my-plugin');
+// Load plugin — loading is async, so await it
+const plugin = await loader.loadPlugin('./plugins/my-plugin');
 
-// Later, reload plugin
-loader.reloadPlugin('my-plugin');
+// Later, reload plugin by its id — this returns a promise too
+await loader.reloadPlugin(plugin.id);
 ```
 
 ## Advanced Features
@@ -678,7 +679,9 @@ site.command('fetch-data', {
 
 ## Plugin Templates
 
-Use scaffolding to create plugin templates:
+Use scaffolding to create plugins. A new `ScaffoldEngine` has no templates:
+register the built-in ones first. `generate` takes the **name** of a registered
+template, not the template object:
 
 ```typescript
 import {
@@ -688,26 +691,34 @@ import {
 } from '@dyyz1993/xcli-core';
 
 const engine = new ScaffoldEngine();
+engine.registerTemplate(MINIMAL_PLUGIN_TEMPLATE); // name: 'minimal-plugin'
+engine.registerTemplate(BROWSER_APP_TEMPLATE); // name: 'browser'
+
+// The built-in templates are named 'base', 'minimal-plugin', 'browser',
+// 'database' and 'api'. `generate(templateName, projectName, options)` returns
+// { projectDir, files, skipped, overwritten }.
 
 // Generate minimal plugin
-await engine.generate({
-  template: MINIMAL_PLUGIN_TEMPLATE,
-  targetDir: './my-plugin',
+await engine.generate('minimal-plugin', 'my-plugin', {
+  targetDir: './my-plugin', // this is the project directory itself
   variables: {
-    projectName: 'my-plugin',
+    siteUrl: 'https://example.com',
   },
 });
 
-// Generate browser plugin
-await engine.generate({
-  template: BROWSER_APP_TEMPLATE,
+// Generate a plugin that drives a web page
+await engine.generate('browser', 'browser-plugin', {
   targetDir: './browser-plugin',
   variables: {
-    projectName: 'browser-plugin',
-    targetUrl: 'https://example.com',
+    description: 'My browser plugin',
   },
 });
 ```
+
+`ScaffoldOptions` is `{ targetDir?, variables?, force?, skipPostGenerate? }`.
+Without `targetDir`, the project goes to `path.join(process.cwd(),
+projectName)`. `projectName` is passed as the second argument — it fills
+`{{projectName}}` and does not go into `variables`.
 
 ## Testing Plugins
 

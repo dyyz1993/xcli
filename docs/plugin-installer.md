@@ -11,7 +11,7 @@ source alike:
 | --------------- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `git`           | a repository, or one directory inside one, at a branch, a tag or a commit                       | `github:acme/greet`, `github:acme/plugins/packages/greet@v1.2.0`, `https://git.example.com/acme/greet.git#main:src`, `git@git.example.com:acme/greet.git`                                                  |
 | `npm`           | a package from a registry — the public one, or a private one the user's npm configuration knows | `@acme/greet`, `acme-greet@^2`, `acme-greet@next`                                                                                                                                                          |
-| `url`           | a tarball, or one plugin file, over `https`                                                     | `https://example.com/greet.tgz`, `https://example.com/greet.js`, `https://github.com/acme/greet/archive/refs/tags/v1.0.0.tar.gz`, `https://github.com/acme/greet/releases/download/v1.0.0/greet-1.0.0.tgz` |
+| `url`           | a tarball, or one plugin file, over `https`                                                     | `https://example.com/greet.tgz`, `url:https://example.com/greet.js`, `https://github.com/acme/greet/archive/refs/tags/v1.0.0.tar.gz`, `https://github.com/acme/greet/releases/download/v1.0.0/greet-1.0.0.tgz` |
 | `local`         | a directory on this machine                                                                     | `./greet`, `~/plugins/greet`, `/opt/greet`                                                                                                                                                                 |
 | `index`         | an entry of a static index: a directory of a git repository                                     | `index:https://example.com/plugins.json#greet`                                                                                                                                                             |
 | a product's own | whatever a source kind the product registered gets                                              | `<kind>:<value>`                                                                                                                                                                                           |
@@ -46,12 +46,13 @@ const installer = new PluginInstaller({
 
 Each plugin is one directory in it, named after its package without the
 scope — `@acme/greet` is installed as `greet` — unless the source or the
-install names it otherwise. With `requireMetadata: true`, a plugin whose
-`package.json` has no `metadataField` is refused instead of warned about, and
-so is one with no `package.json` at all. The key read is
-the product's `metadataField`, or the default when it names none. Next to them is the manifest, `.installed-plugins.json`, with one
-entry per plugin: its source, the commit or version or digest it is at, and
-when it was installed.
+install names it otherwise. With `requireMetadata: true` the installer refuses
+two plugins: one with no `package.json` at all, and one whose `package.json`
+has no metadata field. The field read is the product's `metadataField`, or
+`xcli` when it names none. Only the key's presence is looked at: an empty
+metadata object passes. Next to the plugins is the manifest,
+`.installed-plugins.json`, with one entry per plugin: its source, the commit
+or version or digest it is at, and when it was installed.
 
 After installing, the plugin is where the loader looks:
 

@@ -16,6 +16,8 @@ WebSocket、输出格式化、脚手架、RC 配置。任何需要插件的 CLI 
   `npm create xcli`，2026-12-05 从 `dyyz1993/mpage` 搬来，那边从此不再发它。模板本身一直在 core 里
   （`src/scaffold/`），`create-xcli` 只是包在模板外面的一层命令行。
 - 版本 `0.21.0`（PR #21，#22，#24）：模板生成的项目依赖 `{{coreRange}}`——见 §2⑥。**已于 2026-12-05 发布**。
+- **`master` 上有 #27–#31（2026-12-06 合进）没发的改动**，版本号仍是 0.21.0：加载器和安装器的行为有变，
+  都记在 `CHANGELOG.md` 的 Unreleased 一节，见 §2① 末尾的那一块。
 
 ## 1. 铁律（owner 定调；带引号的是原话）
 
@@ -49,6 +51,20 @@ WebSocket、输出格式化、脚手架、RC 配置。任何需要插件的 CLI 
 
 同一批里的行为变更：命令返回 `fail()` 时退出码是 1（原来是 0，消息还不输出）。
 
+**2026-12-06 合进 `master`、还没发**（加载器与安装器的行为，每条一行；细节在 `CHANGELOG.md` 的 Unreleased）：
+
+- #27：插件的默认导出返回 promise 时 `loadPlugin` 等它落定——它注册的东西在加载返回时都在，它 reject
+  就是加载失败（扫描时列在 `failed`）。永远不落定的默认导出会让插件加载不完。
+- #28：默认导出不是函数的模块算加载失败（原来算加载成功、什么都没注册）。
+- #28：`loadPlugin` 接受插件目录（有 `index.ts` 用它，否则 `index.js`；两个都没有就报错并点名目录）。
+- #28：严格模式（`requireMetadata: true`）拒绝没有 `package.json` 的插件，并且也按默认字段名 `xcli`
+  读元数据（以前产品不传 `metadataField` 时每个插件都被拒）。
+- #29（**行为变化**）：根目录下面的目录要同时有入口文件和**自己的** `package.json` 才算插件；根目录
+  本身和用 `subdir` 点名的目录只要入口文件。没有 `package.json` 的裸目录仓库，`inspect` / `installAll`
+  从此发现不了。
+- #31：已知 git 托管上以 `.tgz` / `.tar.gz` / `.tar` 结尾的 `https://` 地址是 `url` 来源（仓库归档、
+  release 附件、`codeload.github.com`）；`.zip` 在那里被拒绝；单个文件前面仍要写 `url:`。
+
 ### ② 安装器 — 已做（PR #6、#11、#12、#15）
 
 `PluginInstaller`（`src/plugin/installer/`）是安装方式的唯一实现，`pluginsDir` 必填，插件装在哪个
@@ -58,8 +74,15 @@ WebSocket、输出格式化、脚手架、RC 配置。任何需要插件的 CLI 
   `.installed-plugins.json`。外部命令一律 `execFile` 参数数组，不过 shell。
 - 来源：`git`（子目录、钉 commit）、`npm`（解析和下载交给 `npm pack`）、`url`（tarball 或单文件）、
   `local`、`index`（静态索引，地址不内置默认值）；自定义来源 `sources.register(kind, acquirer)`。
+- `url` 的简写不用写 `url:` 的：`https://example.com/greet.tgz`、`https://example.com/greet.js`；已知 git
+  托管上的归档地址也算（#31）：`https://github.com/<owner>/<repo>/archive/refs/tags/<tag>.tar.gz`、
+  `https://github.com/<owner>/<repo>/releases/download/<tag>/<file>.tgz`。这种主机上的单个文件要写
+  `url:`；`.zip` 被拒绝。
 - 一个仓库 / npm 包里有多个插件：`inspect()` 列出候选，`subdir` 指定其一，`installAll()` 全装
-  （遇到第一个装不了的就停）。
+  （遇到第一个装不了的就停）。没被点名的目录要有入口文件**和自己的 `package.json`** 才算候选（#29）；
+  根目录本身和 `subdir` 点名的目录只要入口文件。
+- 严格模式（`requireMetadata: true`）两条规则（#28）：没有 `package.json` 的插件被拒（`PLUGIN_INVALID`）；
+  元数据按生效的字段名读——产品传的 `metadataField`，没传就是 `xcli`。只看键在不在，见 §2⑤。
 - 静态索引只有一种格式，每一份都按它整份校验（对象带 `version: 1` 和 `updated`；裸数组就是没有这
   两项的同一种格式）：任一条不过，整份拒绝。索引不能自己决定自己被读得多严。
 - 访问面报告与安装闸门：`analyzePlugin` / `formatAccessReport` / `gateOnPluginAccess`。
@@ -114,6 +137,7 @@ WebSocket、输出格式化、脚手架、RC 配置。任何需要插件的 CLI 
   tarball 核对哈希，并像产品那样在干净目录里 `npm install` 它、按包名 import 一次。本地 `npm view`
   可能有缓存，以 registry 为准（`curl -s https://registry.npmjs.org/@dyyz1993%2fxcli-core`）。
 - 发任何版本之前先核对：要发的树必须包含 npm 上现有版本已有的东西。
+- **下一个版本要 owner 一句放行**：`master` 上的 #27–#31 都没发，其中有行为变化（§2① 的那一块）。
 - **两个包，两种 tag**（PR #21）：`v<版本号>` 发 core（根 `package.json`），`create-xcli-v<版本号>` 发
   `create-xcli`（`packages/create-xcli/package.json`）；每个任务只认自己的前缀，tag 不等于自己
   `package.json` 的版本就在发布前停。**先发 core**，等 npm 上能装到了，再推 `create-xcli` 的 tag：
@@ -136,7 +160,11 @@ WebSocket、输出格式化、脚手架、RC 配置。任何需要插件的 CLI 
 - 框架里还留着几处浏览器领域的东西：RC 配置里的 `browser.executablePath` 和 `getChromiumPath`、
   `CommandContext` 上的 `cdpEndpoint` / `waitForHuman` / `detectAntiBot`、脚手架模板 `browser`。
   下游在用，删之前先问。
-- 安装器不认 `.zip`，只认 tarball。
+- 安装器不认 `.zip`，只认 tarball（`.tgz` / `.tar.gz` / `.tar`）。
+- 严格模式只看元数据键在不在：`"xcli": {}` 也通过。要不要它要求特定的键，owner 还没定。
+- `xcli` 元数据字段没有成文的 schema，`minimal-plugin` 脚手架模板生成的 `package.json` 里也不写它。
+- `__tests__/unit/daemon/ws-server-branches.test.ts` 的 "handles invalid JSON message format" 是个不
+  稳定的用例（测试里的竞态；实测约十次红一次）。修在另一个 PR 里，合进来就删掉这一行。
 - 测试每跑一次会在系统临时目录留下几十个空目录，不清理；个别测试会往真实的 HOME 写
   （`~/.test-cli/cache/…`）。新写的测试用 `vi.stubEnv('HOME', …)`，并自己清掉自己建的目录。
 - `metadataField` 默认 `'xcli'`，`createDebugHost()` 不传 `storageDir` 时用 `tmpdir()/xcli-debug`：
@@ -165,7 +193,7 @@ pnpm install            # 本仓库用 pnpm（lockfile 已入库；npm install �
 pnpm run build          # tsup → dist/；再建 packages/create-xcli
 pnpm run typecheck      # 根的 src/，和 packages/create-xcli（含它的测试）
 pnpm run lint           # eslint + prettier，覆盖 src/、__tests__/、packages/create-xcli、scripts/
-pnpm run test           # vitest，87 个文件 / 1988 条（根 + packages/create-xcli）
+pnpm run test           # vitest，90 个文件 / 2045 条（根 + packages/create-xcli）；CI 在 50d4e63 上三个 Node 版本报的都是这个数
 pnpm run test:artifact  # 要先 build；用 dist/ 起一个产品，加载三种插件
 pnpm run test:scaffold  # 要先 build、要联网；五个模板各生成一个项目，装、建、跑（CI 里每个模板一个任务）
 pnpm run test:live      # 出公网（公有 GitHub、npm registry、jsDelivr）；安装器对真地址跑，1~3 分钟，不在 pnpm run test 里
