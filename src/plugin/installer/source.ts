@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { ArchiveExtension } from './archive.js';
 import { PluginSourceError } from './errors.js';
 import { describeGitUrlForms, validateGitUrl } from './exec.js';
 import { validatePluginName } from './fs-safe.js';
@@ -27,8 +28,30 @@ const BUILTIN_KINDS = ['git', 'npm', 'local', 'url', 'index'] as const;
 const GIT_SCHEMES = ['git', 'ssh', 'git+https', 'git+ssh'];
 const KNOWN_GIT_HOSTS = ['github.com', 'gitlab.com', 'bitbucket.org', 'gitee.com'];
 
-/** What an `https://` address has to end with to count as an archive or plugin file. */
-const URL_EXTENSIONS = ['.tgz', '.tar.gz', '.tar', '.js', '.cjs', '.mjs', '.ts'];
+/** What an `https://` address has to end with to count as an archive the installer reads. */
+export const ARCHIVE_EXTENSIONS: readonly ArchiveExtension[] = ['.tgz', '.tar.gz', '.tar'];
+/** What an `https://` address has to end with to count as one plugin file. */
+export const FILE_EXTENSIONS = ['.js', '.cjs', '.mjs', '.ts'];
+const URL_EXTENSIONS = [...ARCHIVE_EXTENSIONS, ...FILE_EXTENSIONS];
+
+/**
+ * The format of `https://codeload.github.com/<owner>/<repo>/<format>/<ref>`,
+ * the address a repository's archive address redirects to, or `undefined`
+ * for any other address. There the format sits in the middle of the path,
+ * so the ending says nothing about it.
+ */
+export function codeloadArchiveFormat(text: string): '.tar.gz' | 'zip' | undefined {
+  let parsed: URL;
+  try {
+    parsed = new URL(text);
+  } catch {
+    return undefined;
+  }
+  if (parsed.host !== 'codeload.github.com') return undefined;
+  const match = /^\/[^/]+\/[^/]+\/(tar\.gz|zip)\/[^/]+/.exec(parsed.pathname);
+  if (!match) return undefined;
+  return match[1] === 'tar.gz' ? '.tar.gz' : 'zip';
+}
 
 const SUBDIR_SEGMENT = /^[\w.-]+$/;
 const SUBDIR_MAX_LENGTH = 512;
@@ -63,6 +86,17 @@ function isLoopbackHost(host: string): boolean {
 
 function endsWithExtension(pathname: string): boolean {
   return URL_EXTENSIONS.some((extension) => pathname.endsWith(extension));
+}
+
+function endsWithArchiveExtension(address: string): boolean {
+  // the query is not part of the path
+  let pathname = address;
+  try {
+    pathname = new URL(address).pathname;
+  } catch {
+    // not a URL: looked at as it is
+  }
+  return ARCHIVE_EXTENSIONS.some((extension) => pathname.endsWith(extension));
 }
 
 function expandHome(dir: string): string {
@@ -135,7 +169,8 @@ function gitFromText(text: string): PluginSource | undefined {
     isGit = true;
   } else if (scheme === 'https') {
     const host = /^https:\/\/([^/]+)/.exec(base)?.[1]?.toLowerCase() ?? '';
-    isGit = base.endsWith('.git') || KNOWN_GIT_HOSTS.includes(host);
+    isGit =
+      base.endsWith('.git') || (KNOWN_GIT_HOSTS.includes(host) && !endsWithArchiveExtension(base));
   }
   return isGit ? gitWithFragment(text, text) : undefined;
 }
@@ -177,7 +212,14 @@ function urlFromText(text: string, input: string): PluginSource {
       `${show(input)} is not a usable URL: write the address in full, https://host/path.`
     );
   }
-  if (parsed.protocol === 'https:') return { type: 'url', url: text };
+  if (parsed.protocol === 'https:') {
+    if (codeloadArchiveFormat(text) === 'zip') {
+      throw new PluginSourceError(
+        `${show(input)} is a .zip archive, and the installer reads no .zip: only ${ARCHIVE_EXTENSIONS.join(', ')}. Give the .tar.gz address of the same ref instead.`
+      );
+    }
+    return { type: 'url', url: text };
+  }
   if (parsed.protocol === 'http:') {
     if (isLoopbackHost(parsed.hostname)) return { type: 'url', url: text };
     throw new PluginSourceError(
@@ -237,9 +279,12 @@ function unrecognised(customKinds: readonly string[]): string {
  *      relative path with a `/` in it that exists on this machine;
  *   3. a git remote: `git://`, `git+https://`, `git+ssh://`, `ssh://`,
  *      `git@host:path`, an `https://` address ending in `.git` or on a known
- *      host, `github.com/owner/repo`;
+ *      host, `github.com/owner/repo` — unless it ends in an archive, which no
+ *      git remote does (step 4 gets it);
  *   4. an `https://` address by its extension (`.tgz`, `.tar.gz`, `.tar`,
- *      `.js`, `.cjs`, `.mjs`, `.ts`);
+ *      `.js`, `.cjs`, `.mjs`, `.ts`), or a repository's archive on the
+ *      host that serves them as `codeload.github.com/<owner>/<repo>/tar.gz/<ref>`
+ *      (a `.zip` there is refused: the installer reads no `.zip`);
  *   5. the shape of an npm package name.
  * Anything else is a `PluginSourceError`.
  *
@@ -351,6 +396,9 @@ export function parsePluginSource(input: string, options: ParseOptions = {}): Pl
   if (git) return normalizePluginSource(git);
 
   // 4. an address, by extension
+  if ((kind === undefined || kind === 'https') && codeloadArchiveFormat(text)) {
+    return normalizePluginSource(urlFromText(text, text));
+  }
   let pathname = '';
   if (kind === 'https' || (kind === 'http' && rest.startsWith('//'))) {
     try {

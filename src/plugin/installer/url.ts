@@ -6,11 +6,10 @@ import { downloadToFile, emptyDir } from './download.js';
 import { redactUrl } from './exec.js';
 import { PluginIntegrityError, PluginSourceError } from './errors.js';
 import { copyTree } from './fs-safe.js';
+import { ARCHIVE_EXTENSIONS, FILE_EXTENSIONS, codeloadArchiveFormat } from './source.js';
 import { describeIntegrity, verifyIntegrity } from './integrity.js';
 import type { AcquireContext, AcquireResult, UrlSource } from './types.js';
 
-const ARCHIVE_EXTENSIONS: readonly ArchiveExtension[] = ['.tgz', '.tar.gz', '.tar'];
-const FILE_EXTENSIONS = ['.js', '.cjs', '.mjs', '.ts'];
 const LOCAL_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
 
 /** The extension of a URL path that this source handles, or `''`. Longest match wins, so `.tar.gz` beats `.gz`. */
@@ -43,7 +42,13 @@ export async function acquireUrl(
         'A plugin fetched over plain http can be replaced in transit by anyone on the network.'
     );
   }
-  const extension = urlExtension(url.pathname);
+  // said here too: a source passed as data does not go through the parser
+  if (codeloadArchiveFormat(url.href) === 'zip') {
+    throw new PluginSourceError(
+      `Unsupported URL ${redactUrl(source.url)}: it is a .zip archive, and the installer reads no .zip: only ${ARCHIVE_EXTENSIONS.join(', ')}. Give the .tar.gz address of the same ref instead.`
+    );
+  }
+  const extension = urlExtension(url.pathname) || codeloadArchiveFormat(url.href) || '';
   if (!extension) {
     throw new PluginSourceError(
       `Unsupported URL ${source.url}: the path has to end in one of ` +
