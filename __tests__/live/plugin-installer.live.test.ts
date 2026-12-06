@@ -57,8 +57,11 @@ const RUN_NEEDS_MINIMIST = [
   "const plugin = await import(pathToFileURL(process.argv[1] + '/index.js').href);",
   'await plugin.default(cli);',
   "const result = await command.handler(['zzz', '-x', '--bool'], {});",
-  'const sorted = result.data._;',
-  'console.log(JSON.stringify({ sorted: sorted.slice().sort() }));',
+  'console.log(JSON.stringify({',
+  '  args: result.data._,',
+  '  bool: result.data.bool,',
+  "  hasX: 'x' in result.data,",
+  '}));',
   '',
 ].join('\n');
 
@@ -393,8 +396,11 @@ describe.sequential('the installer against the public network', () => {
       { encoding: 'utf8', cwd: work }
     );
     expect(run.status, `the plugin in a fresh process: exit ${run.status}; ${run.stderr}`).toBe(0);
+    // what minimist made of `zzz -x --bool`: the argument, and both options
     expect(JSON.parse(run.stdout), 'what the command returned').toEqual({
-      sorted: ['--bool', '-x', 'zzz'],
+      args: ['zzz'],
+      bool: true,
+      hasX: true,
     });
   }, 180_000);
 
