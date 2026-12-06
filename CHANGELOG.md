@@ -28,6 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 安装器开着 `requireMetadata: true` 时，没有 `package.json` 的插件照样装得上：检查写的是「有
   `package.json` 且没有这个键」。现在这样的插件也被拒绝（`PLUGIN_INVALID`），错误说明它没有
   `package.json`。严格模式只看键在不在，空的元数据对象（`"xcli": {}`）仍然通过，这一点没有变。
+- 安装器开着 `requireMetadata: true` 而产品没有传 `metadataField` 时，每个插件都被拒绝，连
+  `package.json` 里带着完整的 `"xcli": { "name": "…" }` 的也一样：读 `package.json` 的那两处调用把
+  `undefined` 当字段名传了下去，于是什么元数据都没读到。现在它们按生效的字段名读（产品给的，没有就是默认的
+  `xcli`），和校验与访问面报告用的是同一个。
 
 ## [0.21.0] - 2026-12-05
 

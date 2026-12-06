@@ -48,7 +48,8 @@ Each plugin is one directory in it, named after its package without the
 scope — `@acme/greet` is installed as `greet` — unless the source or the
 install names it otherwise. With `requireMetadata: true`, a plugin whose
 `package.json` has no `metadataField` is refused instead of warned about, and
-so is one with no `package.json` at all. Next to them is the manifest, `.installed-plugins.json`, with one
+so is one with no `package.json` at all. The key read is
+the product's `metadataField`, or the default when it names none. Next to them is the manifest, `.installed-plugins.json`, with one
 entry per plugin: its source, the commit or version or digest it is at, and
 when it was installed.
 

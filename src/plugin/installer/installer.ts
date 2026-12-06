@@ -297,7 +297,9 @@ export class PluginInstaller {
       const context = this.context(root, this.ioOf(options), options.timeoutMs);
       await this.acquire(normalized, context);
 
-      const pkg = readPluginPackage(context.stagingDir);
+      const pkg = readPluginPackage(context.stagingDir, {
+        metadataField: this.effectiveMetadataField,
+      });
       const verify = verifyPlugin(context.stagingDir, { metadataField: this.metadataField });
       const warnings = [...(verify.warnings ?? [])];
       if (!isPluginRoot(context.stagingDir)) {
@@ -384,6 +386,11 @@ export class PluginInstaller {
     return loadPluginIndex(from, { fetch: this.fetch, timeoutMs: this.timeoutMs });
   }
 
+  /** The package.json key the metadata is read under: the product's, else the default. */
+  private get effectiveMetadataField(): string {
+    return this.metadataField ?? DEFAULT_METADATA_FIELD;
+  }
+
   // ---- inside the turn -------------------------------------------------------------------------------
 
   private async installOne(
@@ -422,7 +429,9 @@ export class PluginInstaller {
       placed = withSubdir(source, candidates[0].subdir);
     }
 
-    const pkg = readPluginPackage(context.stagingDir, { metadataField: this.metadataField });
+    const pkg = readPluginPackage(context.stagingDir, {
+      metadataField: this.effectiveMetadataField,
+    });
     const name = this.nameOf(placed, pkg, acquired, options);
     this.assertNotInstalled(name, options);
     this.assertListingSatisfied(name, pkg, acquired, listing);
@@ -434,8 +443,8 @@ export class PluginInstaller {
       throw new PluginInvalidError(
         noPackage
           ? `"${name}" has no package.json, so it declares no ` +
-              `"${this.metadataField ?? DEFAULT_METADATA_FIELD}" metadata, and this installer requires it`
-          : `"${name}" has no "${this.metadataField ?? DEFAULT_METADATA_FIELD}" metadata in its ` +
+              `"${this.effectiveMetadataField}" metadata, and this installer requires it`
+          : `"${name}" has no "${this.effectiveMetadataField}" metadata in its ` +
               'package.json, and this installer requires it'
       );
     }
