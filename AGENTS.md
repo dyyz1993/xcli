@@ -211,6 +211,13 @@ WebSocket、输出格式化、脚手架、RC 配置。任何需要插件的 CLI 
 - 安装器不认 `.zip`，只认 tarball（`.tgz` / `.tar.gz` / `.tar`）。
 - 严格模式只看元数据键在不在：`"xcli": {}` 也通过。要不要它要求特定的键，owner 还没定。
 - `xcli` 元数据字段没有成文的 schema，`minimal-plugin` 脚手架模板生成的 `package.json` 里也不写它。
+- `minimal-plugin` 模板生成的 `package.json` 什么依赖都不声明，`index.ts` 却 import 框架的类型和 `zod/v4`。
+  CI 的 Scaffold 任务是绿的，因为 `scripts/artifact-smoke/scaffold.mjs` 自己用 `npm install --no-save <本仓库
+  的 tarball>` 把框架放进了生成目录，并且对没有这一项的模板跳过了「package.json 依赖框架」那条检查
+  （`if (range)`）。真实用户拿到的不行：`npm create xcli -- --template minimal-plugin` 之后 `npm install`
+  装到 0 个包，类型检查报 `Cannot find module`（实测 `create-xcli` 0.6.0，2026-12-07）。插件该怎么声明对
+  框架的依赖（`peerDependencies` 还是 `devDependencies`、写什么范围）要 owner 定；定了连同 `xcli` 元数据
+  字段一起写进模板，并把那条检查改成对插件模板也成立。
 - `__tests__/unit/daemon/ws-server-branches.test.ts` 的 "handles invalid JSON message format" 是个不
   稳定的用例（测试里的竞态；实测约十次红一次）。修在另一个 PR 里，合进来就删掉这一行。
 - 测试每跑一次会在系统临时目录留下几十个空目录，不清理；个别测试会往真实的 HOME 写
@@ -241,7 +248,7 @@ pnpm install            # 本仓库用 pnpm（lockfile 已入库；npm install �
 pnpm run build          # tsup → dist/；再建 packages/create-xcli
 pnpm run typecheck      # 根的 src/，和 packages/create-xcli（含它的测试）
 pnpm run lint           # eslint + prettier，覆盖 src/、__tests__/、packages/create-xcli、scripts/
-pnpm run test           # vitest，90 个文件 / 2045 条（根 + packages/create-xcli）；CI 在 50d4e63 上三个 Node 版本报的都是这个数
+pnpm run test           # vitest，94 个文件 / 2118 条（根 + packages/create-xcli）；CI 在 a26e0d2 上三个 Node 版本报的都是这个数
 pnpm run test:artifact  # 要先 build；用 dist/ 起一个产品，加载三种插件
 pnpm run test:scaffold  # 要先 build、要联网；五个模板各生成一个项目，装、建、跑（CI 里每个模板一个任务）
 pnpm run test:live      # 出公网（公有 GitHub、npm registry、jsDelivr）；安装器对真地址跑，1~3 分钟，不在 pnpm run test 里
