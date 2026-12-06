@@ -22,6 +22,8 @@ const SCAN = [
   'AGENTS.md',
   'package.json',
   'pnpm-workspace.yaml',
+  'vitest.config.ts',
+  'vitest.live.config.ts',
   'src',
   '__tests__',
   'packages',

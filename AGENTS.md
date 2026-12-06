@@ -67,7 +67,8 @@ WebSocket、输出格式化、脚手架、RC 配置。任何需要插件的 CLI 
   加载器把**正在运行的那份**框架交给插件，并且只修链接、不新建。
 
 契约与示例：`docs/plugin-installer.md`、`docs/plugin-system.md`。端到端用例（真 http、真 git 服务）：
-`__tests__/plugin/installer/e2e.test.ts`。
+`__tests__/plugin/installer/e2e.test.ts`。出公网的用例（真 GitHub、真 npm registry、真 https CDN）在
+`__tests__/live/`，不在默认的 `pnpm run test` 里，见 §3 的 `pnpm run test:live`。
 
 ### ③ CI — 已做（PR #3、#9、#14；#14 的提交随 #18 进的 `master`）
 
@@ -77,6 +78,9 @@ WebSocket、输出格式化、脚手架、RC 配置。任何需要插件的 CLI 
   拒绝且什么都不写，`npm install`（框架用本仓库 `npm pack` 出来的包，不从 registry 取），再
   `npm run build`（插件模板改为类型检查）和 `node <bin> --help`。脚本是
   `scripts/artifact-smoke/scaffold.mjs`，每个任务联网装一个模板的依赖。
+- 同一次 CI 还有一个任务 `Installer sources against the public network`：跑 `pnpm run test:live`，**出公网**——
+  安装器的每种来源对着真的公网走一遍（公有 GitHub、npm registry、jsDelivr）。不要密钥也不要 token，
+  都是公开地址；拿不到网就失败，不跳过。用例在 `__tests__/live/`。
 - 发版：`.github/workflows/publish.yml`，推 `v<版本号>` tag 发 core，推 `create-xcli-v<版本号>` tag 发
   `create-xcli`，tag 必须等于各自 `package.json` 的版本。走 npm Trusted Publishing（OIDC），
   **没有、也不要配 `NPM_TOKEN`**。
@@ -164,6 +168,7 @@ pnpm run lint           # eslint + prettier，覆盖 src/、__tests__/、package
 pnpm run test           # vitest，87 个文件 / 1988 条（根 + packages/create-xcli）
 pnpm run test:artifact  # 要先 build；用 dist/ 起一个产品，加载三种插件
 pnpm run test:scaffold  # 要先 build、要联网；五个模板各生成一个项目，装、建、跑（CI 里每个模板一个任务）
+pnpm run test:live      # 出公网（公有 GitHub、npm registry、jsDelivr）；安装器对真地址跑，1~3 分钟，不在 pnpm run test 里
 ```
 
 - 四项全绿再提 PR；commit 首行 ≤ 80 字符，类型前缀（feat/fix/docs/chore/refactor/test）。
