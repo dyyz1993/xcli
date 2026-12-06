@@ -36,13 +36,32 @@ function send(ws: WebSocket, msg: WSMessage): void {
   ws.send(JSON.stringify(msg));
 }
 
-function recv(ws: WebSocket, timeout = 1000): Promise<WSMessage> {
+/** Every type of frame the server can send, including the replies `WSMessage` does not list. */
+type ServerFrameType =
+  WSMessage['type'] | 'connected' | 'error' | 'subscribed' | 'unsubscribed' | 'event';
+
+/**
+ * Resolves with the next frame of the given type. The server greets every
+ * connection with a `connected` frame that may arrive before or after the
+ * caller starts waiting, so frames of other types are skipped rather than read.
+ */
+function recv(ws: WebSocket, type: ServerFrameType, timeout = 1000): Promise<WSMessage> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('recv timeout')), timeout);
-    ws.once('message', (data: Buffer) => {
+    const onMessage = (data: Buffer) => {
+      const msg = JSON.parse(data.toString('utf-8')) as WSMessage;
+      if (msg.type !== type) return;
+      cleanup();
+      resolve(msg);
+    };
+    const cleanup = (): void => {
       clearTimeout(timer);
-      resolve(JSON.parse(data.toString('utf-8')));
-    });
+      ws.off('message', onMessage);
+    };
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new Error(`recv timeout waiting for "${type}"`));
+    }, timeout);
+    ws.on('message', onMessage);
   });
 }
 
@@ -101,7 +120,7 @@ describe('WSServer - Branch Coverage', () => {
       track(ws);
 
       ws.send('invalid-json{{{');
-      const msg = await recv(ws);
+      const msg = await recv(ws, 'error');
       expect(msg.type).toBe('error');
       expect(msg.data).toBe('Invalid message format');
     });
@@ -113,7 +132,7 @@ describe('WSServer - Branch Coverage', () => {
       await new Promise((r) => setTimeout(r, 50));
 
       send(ws, { type: 'unknown-type' } as WSMessage);
-      const msg = await recv(ws, 3000);
+      const msg = await recv(ws, 'error', 3000);
       expect(msg.type).toBe('error');
       expect(msg.data).toContain('Unknown message type');
     });
@@ -128,7 +147,7 @@ describe('WSServer - Branch Coverage', () => {
       await new Promise((r) => setTimeout(r, 50));
 
       send(ws, { type: 'broadcast', data: 'no-channel-data' });
-      const msg = await recv(ws);
+      const msg = await recv(ws, 'broadcast');
       expect(msg.type).toBe('broadcast');
       expect(msg.channel).toBe('default');
       expect(msg.data).toBe('no-channel-data');
@@ -173,7 +192,7 @@ describe('WSServer - Branch Coverage', () => {
       await new Promise((r) => setTimeout(r, 50));
 
       send(ws, { type: 'on', event: 'auto-id-event' });
-      const msg = await recv(ws);
+      const msg = await recv(ws, 'subscribed');
       expect(msg.type).toBe('subscribed');
       expect(msg.event).toBe('auto-id-event');
       expect(msg.id).toMatch(/^handler-\d+-/);
@@ -184,7 +203,7 @@ describe('WSServer - Branch Coverage', () => {
       track(ws);
 
       send(ws, { type: 'on', id: 'default-event-handler' });
-      const msg = await recv(ws);
+      const msg = await recv(ws, 'subscribed');
       expect(msg.type).toBe('subscribed');
       expect(msg.event).toBe('message');
       expect(msg.id).toBe('default-event-handler');
@@ -207,11 +226,11 @@ describe('WSServer - Branch Coverage', () => {
       await new Promise((r) => setTimeout(r, 50));
 
       send(ws, { type: 'on', event: 'test-event', id: 'handler-to-delete' });
-      const subMsg = await recv(ws);
+      const subMsg = await recv(ws, 'subscribed');
       expect(subMsg.type).toBe('subscribed');
 
       send(ws, { type: 'off', id: 'handler-to-delete' });
-      const msg = await recv(ws);
+      const msg = await recv(ws, 'unsubscribed');
       expect(msg.type).toBe('unsubscribed');
       expect(msg.id).toBe('handler-to-delete');
     });
@@ -388,7 +407,7 @@ describe('WSServer - Branch Coverage', () => {
       await new Promise((r) => setTimeout(r, 50));
 
       send(ws, { type: 'ping', id: 'test-ping' });
-      const msg = await recv(ws);
+      const msg = await recv(ws, 'pong');
       expect(msg.type).toBe('pong');
       expect(msg.id).toBe('test-ping');
     });
@@ -400,10 +419,10 @@ describe('WSServer - Branch Coverage', () => {
       await new Promise((r) => setTimeout(r, 50));
 
       send(ws, { type: 'on' });
-      await recv(ws);
+      await recv(ws, 'subscribed');
 
       send(ws, { type: 'emit', data: 'test-data' });
-      const msg = await recv(ws);
+      const msg = await recv(ws, 'event');
       expect(msg.type).toBe('event');
       expect(msg.event).toBe('message');
       expect(msg.data).toBe('test-data');
@@ -423,7 +442,9 @@ describe('WSServer - Branch Coverage', () => {
       await new Promise((r) => setTimeout(r, 50));
 
       send(ws, { type: 'broadcast', channel: 'multi-test', data: 'final-test' });
-      const msg = await recv(ws);
+      const msg = await recv(ws, 'broadcast');
+      expect(msg.type).toBe('broadcast');
+      expect(msg.channel).toBe('multi-test');
       expect(msg.data).toBe('final-test');
     });
   });
