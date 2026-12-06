@@ -4,6 +4,12 @@ All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), the versions
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-06
+
+Nothing of this package's own changed. It depends on `^0.23.0` of the framework now, so that the
+projects it scaffolds use the core that carries the dependency report and the opt-in
+`installDependencies` switch of that version.
+
 ## [0.5.0] - 2026-12-06
 
 Nothing of this package's own changed. It depends on `^0.22.0` of the framework now, so that the

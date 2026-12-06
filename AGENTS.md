@@ -18,9 +18,9 @@ WebSocket、输出格式化、脚手架、RC 配置。任何需要插件的 CLI 
 - 版本 `0.21.0`（PR #21，#22，#24）：模板生成的项目依赖 `{{coreRange}}`——见 §2⑥。**已于 2026-12-05 发布**。
 - 版本 `0.22.0`（PR #27–#34，2026-12-06 发版；脚手架包同日发到 `0.5.0`）：加载器和安装器的行为有变，
   记在 `CHANGELOG.md` 的 0.22.0 一节（每条一行见 §2① 末尾的那一块）；发版流程见 §2 ④。
-- **`master` 上有没发的**（2026-12-06 下午合进来）：#36、#37，插件自己声明的依赖——§2② 末尾那两条。
-  npm 上还是 `0.22.0`，清单在 `CHANGELOG.md` 的 `[Unreleased]` 一节。下一个版本是 `0.23.0`；推 tag 是对外
-  发版，要 owner 在当前会话里明确放行（§2④）。
+- 版本 `0.23.0`（PR #36–#38，2026-12-06 发版；脚手架包同日发到 `0.6.0`）：插件自己声明的依赖——先说出来
+  （§2② 末尾第二条），再给开关 `installDependencies` 让安装器去装（§2② 末尾第一条，默认关）。
+  记在 `CHANGELOG.md` 的 0.23.0 一节；发版流程见 §2 ④。
 
 ## 1. 铁律（owner 定调；带引号的是原话）
 
@@ -95,13 +95,13 @@ WebSocket、输出格式化、脚手架、RC 配置。任何需要插件的 CLI 
 契约与示例：`docs/plugin-installer.md`、`docs/plugin-system.md`。端到端用例（真 http、真 git 服务）：
 `__tests__/plugin/installer/e2e.test.ts`。出公网的用例（真 GitHub、真 npm registry、真 https CDN）在
 `__tests__/live/`，不在默认的 `pnpm run test` 里，见 §3 的 `pnpm run test:live`。
-- 安装器默认**不下载插件自己声明的依赖**（#37，**还没发版**）；传 `installDependencies: true`（安装器的，
+- 安装器默认**不下载插件自己声明的依赖**（#37，随 `0.23.0` 发布）；传 `installDependencies: true`（安装器的，
   或单次调用的）时，在闸门之后、落盘之前用 npm 把 `dependencies` 装进插件自己的 `node_modules`（脚本全禁用、
   不装宿主已提供的、不装链接、插件自带 `node_modules` 的不动；失败抛 `PluginDependenciesFailedError`，插件
   不落地；装了什么记在 `installedDependencies`）。`registry` 选项指定 npm 从哪装。实现和说明在
   `src/plugin/installer/dependency-install.ts`，用例在 `__tests__/plugin/installer/dependency-install.test.ts`
   （真 npm，不出网）；**默认关闭**是因为这些包的代码会随插件运行，而访问面报告没读过它们。
-- 安装器**不下载插件自己声明的依赖**，但说出来（#36，**还没发版**）：访问面报告多一个 `dependencies`
+- 安装器**不下载插件自己声明的依赖**，但说出来（#36，随 `0.23.0` 发布）：访问面报告多一个 `dependencies`
   字段和一行 `Dependencies:`；`install` 在闸门之后对「声明了、既没人提供、插件自己也没带」的包各给
   一条警告（`InstalledPlugin.warnings` 和清单里）；`inspect` 多返回 `uninstalledDependencies`；
   `loadPlugin` 因为缺的正是声明的包而失败时，在同一个错误对象的 `message` 末尾追加一句提示。实现和

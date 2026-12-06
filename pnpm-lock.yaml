@@ -64,7 +64,7 @@ importers:
   packages/create-xcli:
     dependencies:
       '@dyyz1993/xcli-core':
-        specifier: ^0.22.0
+        specifier: ^0.23.0
         version: link:../..
     devDependencies:
       '@types/node':

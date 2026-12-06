@@ -20,8 +20,8 @@ The arguments after `--` go to this program; without `--`, npm keeps them for it
 | `database`       | A program with database-backed commands            |
 | `api`            | A program that calls an HTTP API                   |
 
-The templates live in the framework, not here: a project scaffolded by version `0.22.x` of the
-framework depends on `^0.22.0` of it, whatever this package's own version is.
+The templates live in the framework, not here: a project scaffolded by version `0.23.x` of the
+framework depends on `^0.23.0` of it, whatever this package's own version is.
 
 ## Options
 
