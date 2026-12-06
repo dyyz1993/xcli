@@ -1,6 +1,6 @@
 {
   "name": "create-xcli",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Scaffold a new xcli project",
   "type": "module",
   "bin": {
@@ -40,7 +40,7 @@
   "homepage": "https://github.com/dyyz1993/xcli/tree/master/packages/create-xcli#readme",
   "bugs": "https://github.com/dyyz1993/xcli/issues",
   "dependencies": {
-    "@dyyz1993/xcli-core": "^0.22.0"
+    "@dyyz1993/xcli-core": "^0.23.0"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",
