@@ -379,8 +379,10 @@ describe.sequential('the installer against the public network', () => {
       plugin.installedDependencies,
       `${REGISTRY} minimist@1.2.8: installedDependencies`
     ).toEqual([{ name: 'minimist', spec: '1.2.8', version: '1.2.8' }]);
+    // The plugin carries no metadata, so the installer's one other warning stands;
+    // what must not be there is a dependency nothing installed.
     expect(
-      plugin.warnings,
+      plugin.warnings.filter((warning) => /nothing installed/.test(warning)),
       `${REGISTRY} minimist@1.2.8: no dependency is left uninstalled`
     ).toEqual([]);
 
