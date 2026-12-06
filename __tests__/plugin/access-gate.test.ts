@@ -247,3 +247,53 @@ describe('gateOnPluginAccess — output defaults', () => {
     expect(report.name).toMatch(/^bare-/);
   });
 });
+
+describe('gateOnPluginAccess — a plugin that declares dependencies', () => {
+  const WITH_DEPS = { dependencies: { 'left-pad': '^1.3.0' } };
+
+  it('still passes a low risk plugin silently: what is declared is not access', async () => {
+    const streams = io(false);
+    const report = await gateOnPluginAccess({
+      dir: plugin(LOW, WITH_DEPS),
+      source: 'npm',
+      io: streams,
+    });
+    expect(report.risk).toBe('low');
+    expect(report.dependencies).toEqual([{ name: 'left-pad', spec: '^1.3.0' }]);
+    expect(streams.text()).toBe('');
+  });
+
+  it('the report in a refusal carries the line, indented like the rest', async () => {
+    const streams = io(false);
+    const error = await gateOnPluginAccess({
+      dir: plugin(HIGH, WITH_DEPS),
+      source: 'npm',
+      io: streams,
+    }).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(PluginAccessConfirmationRequiredError);
+    const lines = ((error as Error).message as string).split('\n');
+    expect(lines.filter((l) => l.trimStart().startsWith('Dependencies:'))).toEqual([
+      "  Dependencies: left-pad ^1.3.0 (declared in this plugin's package.json; this report reads " +
+        "the plugin's own files, not those packages)",
+    ]);
+  });
+
+  it('the report printed before a question has the line, once, before the closing note', async () => {
+    const streams = io(true);
+    const pending = gateOnPluginAccess({
+      dir: plugin(MEDIUM, WITH_DEPS),
+      source: 'npm',
+      io: streams,
+    });
+    await settle();
+    streams.stdin.write('y\n');
+    await pending;
+
+    const lines = streams.text().split('\n');
+    const at = lines.findIndex((l) => l.startsWith('Dependencies: left-pad ^1.3.0 (declared in'));
+    expect(at).toBeGreaterThan(0);
+    expect(lines.filter((l) => l.startsWith('Dependencies:'))).toHaveLength(1);
+    expect(lines[at + 1]).toMatch(/^\(\d+ source files? scanned/);
+  });
+});

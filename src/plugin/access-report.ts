@@ -13,6 +13,8 @@
  */
 import { readdirSync, readFileSync, statSync } from 'fs';
 import { basename, join, relative, sep } from 'path';
+import { dependenciesOf } from './dependencies.js';
+import type { PluginDependency } from './installer/types.js';
 
 export type CapabilityId =
   | 'shell'
@@ -53,6 +55,11 @@ export interface PluginAccessReport {
   undeclared: CapabilityId[];
   risk: AccessRisk;
   filesScanned: number;
+  /**
+   * what the plugin declares under `dependencies` in its package.json, by
+   * name; whether anything installed them is not this report's to say
+   */
+  dependencies: PluginDependency[];
 }
 
 const EVIDENCE_LIMIT = 3;
@@ -358,7 +365,10 @@ export function analyzePlugin(dir: string, options: AnalyzeOptions = {}): Plugin
     risk = 'medium';
   }
 
+  // Only declared, here: which of them nothing installed is `uninstalledDependencies`.
+  const dependencies = dependenciesOf(pkg);
   return {
+    dependencies,
     name: typeof pkg?.name === 'string' ? pkg.name : basename(dir),
     version: typeof pkg?.version === 'string' ? pkg.version : undefined,
     dir,
@@ -405,6 +415,12 @@ export function formatAccessReport(
       for (const e of c.evidence) lines.push(`${pad}      ${e}`);
     }
   }
+  lines.push(
+    report.dependencies.length
+      ? `${pad}Dependencies: ${report.dependencies.map((d) => `${d.name} ${d.spec}`).join(', ')} ` +
+          "(declared in this plugin's package.json; this report reads the plugin's own files, not those packages)"
+      : `${pad}Dependencies: none`
+  );
   if (report.declared.length) {
     list('Declared permissions', report.declared, 'none');
     if (report.undeclared.length) list('Used but not declared', report.undeclared, 'none');

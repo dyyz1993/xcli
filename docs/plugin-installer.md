@@ -185,7 +185,8 @@ await installer.install('github:acme/greet', { yes: true });
 await installer.install({ type: 'marketplace', value: 'tools' }, { reviewed: true });
 
 // only look
-const { report } = await installer.inspect('github:acme/greet');
+// `uninstalledDependencies` is what the plugin declares and nothing installed
+const { report, uninstalledDependencies } = await installer.inspect('github:acme/greet');
 process.stdout.write(formatAccessReport(report!) + '\n');
 ```
 
@@ -378,6 +379,29 @@ without matching on message text:
   reachable from the plugins directory as links to the copies this process
   runs. Anything else a plugin imports is its own to bring, or the product's
   to provide.
+  What that means for a plugin is said where it can be seen, and nothing is
+  downloaded either way:
+
+  - The access report (`inspect`, and the gate) lists under `Dependencies:`
+    what the plugin's `package.json` declares — declared, not read: the report
+    looks at the plugin's own files, not at those packages.
+  - `install` warns, after the gate, when a declared package is neither one
+    the host provides nor carried by the plugin under its own `node_modules`:
+    one line on the output stream, kept in `InstalledPlugin.warnings` and so
+    in the manifest. A plugin that is declined gets no warning, like every
+    other cost.
+  - `inspect` returns the same list as `uninstalledDependencies` for a source
+    that is one plugin (left out for a source that holds several).
+  - `loadPlugin` fails with `Cannot find package '…'` when the plugin imports
+    one of them anyway; the error then adds that the package is declared in
+    the plugin's `dependencies` and nothing installed it. `scanAndLoad` shows
+    that message in its `failed` list.
+
+  `readPluginDependencies`, `uninstalledDependencies` and `providedPackageNames`
+  are exported for a product that wants to act on the list — by installing
+  the packages itself before the first load, for instance. Only `dependencies`
+  is read: `devDependencies`, `peerDependencies` and `optionalDependencies`
+  are not packages a plugin counts on finding.
 - It does not load plugins. `install` puts files in place; loading is the
   loader's (`loadPlugin(path)` / `scanAndLoad(dirs)`), after the gate has
   let the plugin through.

@@ -15,6 +15,15 @@ export type {
 } from './installer.js';
 export { SourceRegistry } from './sources.js';
 export {
+  readPluginDependencies,
+  dependenciesOf,
+  providedPackageNames,
+  uninstalledDependencies,
+  uninstalledDependenciesWarning,
+  missingPackageName,
+  missingDependencyHint,
+} from '../dependencies.js';
+export {
   parsePluginSource,
   normalizePluginSource,
   describePluginSource,
@@ -60,6 +69,7 @@ export type {
   PluginIndexDocument,
   PluginIndexInput,
   PluginCandidate,
+  PluginDependency,
   InstalledPlugin,
   InstallIo,
   AcquireContext,

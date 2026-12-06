@@ -27,6 +27,7 @@ import type { PluginStatus } from './plugin-instance.js';
 // read when a plugin is loaded, long after both have been evaluated.
 import * as framework from './index.js';
 import { FRAMEWORK_PACKAGE, linkPluginRuntime } from './plugin/plugin-runtime.js';
+import { missingDependencyHint } from './plugin/dependencies.js';
 export type { PluginStatus, PluginLoaderHost } from './plugin-instance.js';
 
 interface CoreHost {
@@ -324,6 +325,10 @@ export class PluginLoader {
 
       await instance.mount();
     } catch (err) {
+      // The plugin imports a package it declares and nothing installed: the
+      // error says so, on the same object — its `code` and stack are kept for
+      // products that look at them. Any other failure is left as it is.
+      addMissingDependencyHint(err, dirname(importPath));
       instance.setError(err instanceof Error ? err : new Error(String(err)));
       throw err;
     } finally {
@@ -744,6 +749,14 @@ function resolvePluginEntry(pluginPath: string): string {
     `Cannot load plugin from ${pluginPath}: it is a directory with neither an index.ts nor an ` +
       'index.js. Pass the plugin directory or one of its entry files.'
   );
+}
+
+function addMissingDependencyHint(err: unknown, pluginDir: string): void {
+  if (typeof err !== 'object' || err === null) return;
+  const hint = missingDependencyHint(err, pluginDir);
+  if (hint === undefined) return;
+  const error = err as { message: string };
+  error.message = `${error.message}${hint}`;
 }
 
 function describeExport(value: unknown): string {

@@ -5,6 +5,31 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### 新增
+
+- 安装器不下载插件自己声明的依赖，这一点以前只写在文档里：一个 `package.json` 里写着
+  `"dependencies": { "left-pad": "^1.3.0" }`、入口文件又 import 了它的插件，装得上、不警告、清单里也
+  没有痕迹，直到 `loadPlugin` 报 `Cannot find package 'left-pad' imported from …`。现在同样的信息出现在
+  四个地方，**没有任何行为变化**（仍然什么都不下载）：
+  - 访问面报告多一个字段 `dependencies`（插件在 `package.json` 的 `dependencies` 里声明的包，按名字
+    排序）；`formatAccessReport` 多一行 `Dependencies: <name> <spec>, …`，说明这些只是声明的、报告
+    读的是插件自己的文件而不是这些包；没有时是 `Dependencies: none`。
+  - `install` 在访问闸门**之后**（被拒绝的插件不多花任何代价）看暂存目录：声明的包既不是宿主提供的
+    （框架和它运行时依赖的那些），插件自己的 `node_modules` 里也没有时，输出一行警告，并放进
+    `InstalledPlugin.warnings` 和清单，和 listing 的弃用说明同一个做法。
+  - `inspect` 对「来源就是一个插件」的情况多返回 `uninstalledDependencies`（没有时是 `[]`）；来源里
+    有多个插件时没有这个字段。
+  - `loadPlugin` 因为 `Cannot find package '…'` / `Cannot find module '…'` 失败、而那个包正是插件在
+    `dependencies` 里声明的时，**在同一个错误对象的 `message` 末尾**追加一句提示（`code` 和堆栈的帧
+    都留着）；别的原因失败、或者缺的包不是它声明的，消息原样不动。`scanAndLoad` 的 `failed` 里
+    带这句提示。
+- 只读 `dependencies`；`devDependencies`、`peerDependencies`、`optionalDependencies` 不算。导出
+  `PluginDependency`、`readPluginDependencies`、`dependenciesOf`、`providedPackageNames`、
+  `uninstalledDependencies`、`uninstalledDependenciesWarning`、`missingPackageName`、
+  `missingDependencyHint`（`src/plugin/dependencies.ts`）。
+
 ## [0.22.0] - 2026-12-06
 
 ### 修复
