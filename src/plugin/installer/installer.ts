@@ -28,6 +28,11 @@ import { acquireNpm } from './npm.js';
 import { findIndexEntry, loadPluginIndex, loadPluginIndexDocument } from './plugin-index.js';
 import { linkPluginRuntime } from '../plugin-runtime.js';
 import {
+  providedPackageNames,
+  uninstalledDependencies,
+  uninstalledDependenciesWarning,
+} from '../dependencies.js';
+import {
   describePluginSource,
   normalizePluginSource,
   parsePluginSource,
@@ -43,6 +48,7 @@ import type {
   PluginIndexDocument,
   PluginIndexEntry,
   PluginIndexInput,
+  PluginDependency,
   PluginSource,
   SourceAcquirer,
   InstalledPlugin,
@@ -146,6 +152,13 @@ export interface SourceInspection {
   /** the plugins below the root, when the root itself is none */
   candidates: PluginCandidate[];
   warnings: string[];
+  /**
+   * what the one plugin declares under `dependencies` for which nothing
+   * installed the package: neither provided by the host, nor carried by the
+   * plugin under its own `node_modules`. Only for a source that is one
+   * plugin; `[]` when it declares none such.
+   */
+  uninstalledDependencies?: PluginDependency[];
 }
 
 /**
@@ -310,7 +323,16 @@ export class PluginInstaller {
         infrastructureHosts: this.infrastructureHosts,
         declaredPermissions: listing.permissions,
       });
-      return { name: this.nameOf(normalized, pkg, {}, {}), report, candidates: [], warnings };
+      return {
+        name: this.nameOf(normalized, pkg, {}, {}),
+        report,
+        candidates: [],
+        warnings,
+        uninstalledDependencies: uninstalledDependencies(
+          context.stagingDir,
+          providedPackageNames()
+        ),
+      };
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -489,6 +511,15 @@ export class PluginInstaller {
       const note = `"${name}" is deprecated by its listing: ${message}${
         replacedBy ? ` (use "${replacedBy}")` : ''
       }.`;
+      context.io.output.write(`${note}\n`);
+      warnings.push(note);
+    }
+    // After the gate, so a plugin that is declined costs nothing more. What
+    // the plugin declares and nothing put there is said here, on paper, and
+    // kept with the plugin: it will fail to load when it imports one of them.
+    const uninstalled = uninstalledDependencies(context.stagingDir, providedPackageNames());
+    if (uninstalled.length) {
+      const note = uninstalledDependenciesWarning(name, uninstalled);
       context.io.output.write(`${note}\n`);
       warnings.push(note);
     }

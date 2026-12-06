@@ -225,3 +225,10 @@ export interface InstalledPlugin {
   installedAt: string;
   warnings: string[];
 }
+
+/** One package a plugin declares under `dependencies` in its package.json. */
+export interface PluginDependency {
+  name: string;
+  /** as declared: a range, a version, a tag, `file:…`, `workspace:…` */
+  spec: string;
+}

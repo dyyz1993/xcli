@@ -23,3 +23,15 @@ export {
   PluginAccessConfirmationRequiredError,
 } from './access-gate.js';
 export type { AccessGateIo, AccessGateOptions } from './access-gate.js';
+
+// What a plugin declares under `dependencies`, and what of it nothing installed
+export {
+  readPluginDependencies,
+  dependenciesOf,
+  providedPackageNames,
+  uninstalledDependencies,
+  uninstalledDependenciesWarning,
+  missingPackageName,
+  missingDependencyHint,
+} from './dependencies.js';
+export type { PluginDependency } from './dependencies.js';
