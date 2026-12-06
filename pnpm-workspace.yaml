@@ -4,7 +4,7 @@ packages:
   - packages/*
 
 # packages/create-xcli names the framework's version the way a consumer does
-# (`^0.21.0`), so that `npm publish` uploads the manifest exactly as written:
+# (`^0.22.0`), so that `npm publish` uploads the manifest exactly as written:
 # a `workspace:` range there cannot be installed by npm. This setting is what
 # makes pnpm resolve that range to the copy in this repository instead of
 # fetching it from the registry.
