@@ -16,8 +16,8 @@ WebSocket、输出格式化、脚手架、RC 配置。任何需要插件的 CLI 
   `npm create xcli`，2026-12-05 从 `dyyz1993/mpage` 搬来，那边从此不再发它。模板本身一直在 core 里
   （`src/scaffold/`），`create-xcli` 只是包在模板外面的一层命令行。
 - 版本 `0.21.0`（PR #21，#22，#24）：模板生成的项目依赖 `{{coreRange}}`——见 §2⑥。**已于 2026-12-05 发布**。
-- 版本 `0.22.0`（PR #27–#33，2026-12-06 合进 `master`）：加载器和安装器的行为有变，记在
-  `CHANGELOG.md` 的 0.22.0 一节（每条一行见 §2① 末尾的那一块）；发版流程见 §2 ④。
+- 版本 `0.22.0`（PR #27–#34，2026-12-06 发版；脚手架包同日发到 `0.5.0`）：加载器和安装器的行为有变，
+  记在 `CHANGELOG.md` 的 0.22.0 一节（每条一行见 §2① 末尾的那一块）；发版流程见 §2 ④。
 
 ## 1. 铁律（owner 定调；带引号的是原话）
 
@@ -40,7 +40,7 @@ WebSocket、输出格式化、脚手架、RC 配置。任何需要插件的 CLI 
 5. **加载方式要全。**
    > 「要支持各种各样的插件加载方式。不管是自定义的、远程注册表的还是仓库的都 OK，包括一个仓库里面有多个插件，或者是一个 NPM 包的都行。」
 
-## 2. 现状（2026-12-05）
+## 2. 现状（2026-12-06）
 
 ### ① 目录全部显式 — 已做（PR #5，breaking）
 
@@ -125,6 +125,23 @@ WebSocket、输出格式化、脚手架、RC 配置。任何需要插件的 CLI 
   这一步 npm 也要再验一次 2FA，且首次提交就会触发**——CI 的 OIDC 发布本身不要 OTP。从 registry 核对过：
   `latest=0.4.0`、provenance 在、gitHead 指向 tag 提交、shasum 与 dry-run 一致，空目录
   `npm install create-xcli@0.4.0` 成功。
+- **`0.22.0` 已发布**（2026-12-06 11:57，tag `v0.22.0` 打在 `efa3f36`，#34 的合并提交，带 provenance）：
+  #27–#34 都在里面，加载器和安装器的行为有变（§2① 末尾的那一块）。发之前 dry run 两个包各跑一次
+  （`47605398630`、`47605404412`），各只跑了自己的任务；发布是 `47605664463`。从 registry 核对过，
+  23 项全过：`latest=0.22.0`、gitHead 指向 tag 提交、sha1 / sha512 与 registry 和发布日志一致、5 个
+  文件同 0.21.0（打包 264.8 → 267.7 kB）、空目录 `npm install` 成功、165 个导出与 0.21.0 相同（没丢
+  也没加）、产物冒烟 10 项全过、这次发版带的行为 10 项全过（其中 3 项走公网）。`dist/index.js` 和
+  `dist/index.d.ts` 与本机对同一棵树的构建逐字节相同。发布后一两分钟 registry 就能查到。
+- **`create-xcli` `0.5.0` 已发布**（2026-12-06 12:01，tag `create-xcli-v0.5.0` 打在 `efa3f36`，带
+  provenance；发布是 `47605978782`）：依赖 `^0.22.0`。从 registry 核对过，跑了的 13 项全过（另 2 项是
+  构建，见下）：`latest=0.5.0`、gitHead 指向 tag 提交、shasum 与发布日志一致、空目录 `npm install`
+  成功；真实的 `npm create xcli@0.5.0 acme-demo -- --template base` 生成的项目依赖 `^0.22.0`，第二次
+  运行什么都不写，生成的项目从 registry 装到 core 0.22.0；`npm create xcli@latest` 也照 README 跑了
+  一遍。**没做的**：生成的项目的 `npm run build` 和 `--help` 这次没在本机跑（两次都过了 §3 那条线：
+  1 分钟负载 27；稍后降到 13 时交换区还占 10 GB）。能顶上的一部分：同一个提交 CI 的五个
+  `Scaffold <模板>` 任务是绿的，用的是本仓库 `npm pack` 出来的包；registry 上那份 core 的
+  `dist/index.js`、`dist/index.d.ts` 与本机对同一棵树的构建逐字节相同。没盖住的只剩「用 registry 上的
+  两个包生成、安装之后那一次 `tsc`」。
 - 发一个版本 = 推 `v<版本号>` tag，tag 必须指向 `package.json` 里正是这个版本的提交。它触发
   `.github/workflows/publish.yml`，走 npm Trusted Publishing（OIDC）——**没有、也不要配 `NPM_TOKEN`**，
   也不要给 `actions/setup-node` 传 `token`。那份日志里的 `NODE_AUTH_TOKEN: XXXXX-XXXX-…` 是
@@ -137,7 +154,6 @@ WebSocket、输出格式化、脚手架、RC 配置。任何需要插件的 CLI 
   tarball 核对哈希，并像产品那样在干净目录里 `npm install` 它、按包名 import 一次。本地 `npm view`
   可能有缓存，以 registry 为准（`curl -s https://registry.npmjs.org/@dyyz1993%2fxcli-core`）。
 - 发任何版本之前先核对：要发的树必须包含 npm 上现有版本已有的东西。
-- **下一个版本要 owner 一句放行**：`master` 上的 #27–#31 都没发，其中有行为变化（§2① 的那一块）。
 - **两个包，两种 tag**（PR #21）：`v<版本号>` 发 core（根 `package.json`），`create-xcli-v<版本号>` 发
   `create-xcli`（`packages/create-xcli/package.json`）；每个任务只认自己的前缀，tag 不等于自己
   `package.json` 的版本就在发布前停。**先发 core**，等 npm 上能装到了，再推 `create-xcli` 的 tag：
@@ -145,8 +161,8 @@ WebSocket、输出格式化、脚手架、RC 配置。任何需要插件的 CLI 
 - **core 的版本号有两处**：根 `package.json` 和 `src/version.ts`。打包产物读不到 package.json，所以
   `CORE_VERSION` 写在源码里；两处不一致时 `__tests__/unit/version.test.ts` 失败，产物冒烟还会从
   构建里读回来核对。升版本号两处一起改。
-- **npm 的 Trusted Publisher 按包配置**：core 的那条已经验证过；`create-xcli` 第一次发之前，要 owner
-  在 npm 上给它也配一条——同一个仓库、同一个 `publish.yml`、不声明 environment。它以前是从 mpage
+- **npm 的 Trusted Publisher 按包配置，两个包的都配好并验证过了**：同一个仓库、同一个 `publish.yml`、
+  不声明 environment（`create-xcli` 的那条是 2026-12-06 上午配的，经过见上）。它以前是从 mpage
   用 token 发的，那个 token 不要搬过来。
 - npm 上现有的 `create-xcli`（0.1.0–0.3.0）**全都装不上**：清单里的依赖是 `workspace:*`（实测
   `npm install create-xcli@0.3.0` → `EUNSUPPORTEDPROTOCOL`）。本仓库里它的依赖写的是普通范围，
