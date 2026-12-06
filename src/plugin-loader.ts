@@ -311,7 +311,9 @@ export class PluginLoader {
       const setup = plugin?.default ?? plugin;
 
       if (typeof setup === 'function') {
-        setup(this.api);
+        // Awaited: what a plugin registers after its own `await` belongs to
+        // loading too, and a rejected default export is a plugin that failed.
+        await setup(this.api);
       }
 
       await instance.mount();

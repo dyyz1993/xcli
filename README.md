@@ -158,7 +158,8 @@ configureArchiveStore({ archiveDir: path.join(configDir, 'archives') });
 
 ### Plugin system
 
-A plugin's default export is a function that receives an `XCLIAPI`. The API
+A plugin's default export is a function that receives an `XCLIAPI`. It may be
+`async`: the loader awaits it, so loading finishes only when it has. The API
 creates a site with `createSite(config)`, registers commands with
 `site.command(name, config)` or nested groups with `site.group(name)`, and
 exposes `registerCommand`, `registerFlag`, `registerTool`, `overrideTool`,

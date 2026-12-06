@@ -582,6 +582,14 @@ export default async function (xcli: XCLIAPI): Promise<void> {
 }
 ```
 
+The loader waits for that promise. Everything the function registers, before
+or after an `await`, is there when `loadPlugin` or `scanAndLoad` resolves. If
+the function rejects, the plugin is one that failed to load: `loadPlugin`
+rejects with the error, and `scanAndLoad` lists it under `failed`. Work that
+runs for as long as the CLI does (a watcher, a connection) does not belong in
+the default export, because loading waits for it. Start it in a command
+handler or behind `onLoad`.
+
 ## Best Practices
 
 ### 1. Use Zod Schemas
