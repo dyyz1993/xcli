@@ -347,6 +347,80 @@ describe('analyzePlugin — caller-supplied options', () => {
   });
 });
 
+describe('dependencies', () => {
+  it('the report lists what package.json declares under `dependencies`, sorted by name', () => {
+    const dir = plugin({
+      'package.json': pkg({
+        dependencies: { 'left-pad': '^1.3.0', '@scope/tools': 'file:../tools' },
+      }),
+      'index.js': 'module.exports = function () {};',
+    });
+    expect(analyzePlugin(dir).dependencies).toEqual([
+      { name: '@scope/tools', spec: 'file:../tools' },
+      { name: 'left-pad', spec: '^1.3.0' },
+    ]);
+  });
+
+  it('only `dependencies`, and only string values', () => {
+    const dir = plugin({
+      'package.json': JSON.stringify({
+        name: 'sample-plugin',
+        dependencies: { ok: '1', not: 2 },
+        devDependencies: { typescript: '^5.0.0' },
+        peerDependencies: { react: '^18.0.0' },
+        optionalDependencies: { fsevents: '^2.3.0' },
+      }),
+      'index.js': 'module.exports = function () {};',
+    });
+    expect(analyzePlugin(dir).dependencies).toEqual([{ name: 'ok', spec: '1' }]);
+  });
+
+  it('is empty without dependencies, without a package.json, and for a `packageJson` option that has none', () => {
+    expect(analyzePlugin(plugin({ 'package.json': pkg(), 'index.ts': 'x' })).dependencies).toEqual(
+      []
+    );
+    expect(analyzePlugin(plugin({ 'index.ts': 'x' })).dependencies).toEqual([]);
+    const given = analyzePlugin(plugin({ 'index.ts': 'x' }), {
+      packageJson: { name: 'other', dependencies: { zod: '^3.22.0' } },
+    });
+    expect(given.dependencies).toEqual([{ name: 'zod', spec: '^3.22.0' }]);
+  });
+
+  it('declaring packages changes neither the risk nor the capabilities', () => {
+    const withDeps = plugin({
+      'package.json': pkg({ dependencies: { 'left-pad': '^1.3.0' } }),
+      'index.ts': 'export default function () {}',
+    });
+    const without = plugin({ 'package.json': pkg(), 'index.ts': 'export default function () {}' });
+    const { dependencies: a, ...rest } = analyzePlugin(withDeps);
+    const { dependencies: b, ...other } = analyzePlugin(without);
+    expect(a).toHaveLength(1);
+    expect(b).toEqual([]);
+    expect({ ...rest, dir: 'x' }).toEqual({ ...other, dir: 'x' });
+  });
+
+  it('the formatted report has one line for them: declared, but not read', () => {
+    const dir = plugin({
+      'package.json': pkg({ dependencies: { 'left-pad': '^1.3.0', '@scope/tools': '1' } }),
+      'index.ts': 'export default function () {}',
+    });
+    const lines = formatAccessReport(analyzePlugin(dir)).split('\n');
+    const dependencyLines = lines.filter((l) => l.startsWith('Dependencies:'));
+    expect(dependencyLines).toEqual([
+      "Dependencies: @scope/tools 1, left-pad ^1.3.0 (declared in this plugin's package.json; " +
+        "this report reads the plugin's own files, not those packages)",
+    ]);
+    // last line before the closing note, like the rest of the report: one line, not indented
+    expect(lines[lines.length - 2]).toBe(dependencyLines[0]);
+  });
+
+  it('the formatted report says none when there are none', () => {
+    const dir = plugin({ 'package.json': pkg(), 'index.ts': 'export default function () {}' });
+    const lines = formatAccessReport(analyzePlugin(dir), { indent: '  ' }).split('\n');
+    expect(lines).toContain('  Dependencies: none');
+  });
+});
+
 describe('formatAccessReport', () => {
   it('names the risk, the sites, the login use and every capability with evidence', () => {
     const dir = plugin({
