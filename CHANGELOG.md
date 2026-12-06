@@ -9,6 +9,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 新增
 
+- 安装器可以安装插件在 `package.json` 的 `dependencies` 里声明的东西了，**默认关闭**（不传开关时和以前
+  完全一样）：`PluginInstallerOptions.installDependencies: true`，或单次调用的
+  `InstallOptions.installDependencies`（`install` / `installAll` / `update`，后者在传了的时候转交）。开着时，
+  在访问闸门**之后**、插件落盘**之前**，用 npm 把声明的包装进插件自己的 `node_modules`：
+  - 只装 `dependencies`；`devDependencies`、`peerDependencies`、`optionalDependencies` 永远不装。
+  - 宿主提供的包（框架和它运行时依赖的那些，`zod` 在内）不装第二份，插件 import 到的是正在运行的那份。
+  - npm 的生命周期脚本全部禁用（`--ignore-scripts`），任何一层都没有脚本会跑；传递依赖按 npm 的解析来。
+  - 装成链接的依赖（`file:` 目录、`link:`）被拒绝；插件目录里已经有 `node_modules` 的不动，也不调 npm。
+  - 失败抛 `PluginDependenciesFailedError`（`PLUGIN_DEPENDENCIES_FAILED`，`cause` 是 npm 的 `ProcessError`），
+  插件不落地；npm 的 stderr 说得出原因时（E404、E401/E403、网络、超时）错误用话说出来。
+  - 装了什么记在 `InstalledPlugin.installedDependencies`（`[{ name, spec, version }]`，`version` 是 npm 装上的
+    确切版本）和清单里；什么都没装时没有这个字段。
+  - 进度多一个阶段 `dependencies`（在 `gate` 和 `place` 之间）；npm 跑之前输出一行说明：这些包的代码会随插件
+    运行，访问面报告没有读过它们。
+  - `PluginInstallerOptions.registry`：npm 从哪个 registry 装插件的依赖；插件来自带 `registry` 的 `npm` 来源
+    时用那个。校验和 `npm` 来源的 registry 相同。
+  - **为什么默认关闭**：这些包的代码会随插件运行，而访问面报告读的是插件自己的文件、不是这些包——报告说
+    `low`，对它们什么也没说。
+  用例：`__tests__/plugin/installer/dependency-install.test.ts`（真 npm，不出网，依赖是当场 `npm pack` 出来的
+  tarball）；公网用例和产物冒烟各加了一组。
 - 安装器不下载插件自己声明的依赖，这一点以前只写在文档里：一个 `package.json` 里写着
   `"dependencies": { "left-pad": "^1.3.0" }`、入口文件又 import 了它的插件，装得上、不警告、清单里也
   没有痕迹，直到 `loadPlugin` 报 `Cannot find package 'left-pad' imported from …`。现在同样的信息出现在
