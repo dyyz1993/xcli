@@ -428,10 +428,15 @@ export class PluginInstaller {
     this.assertListingSatisfied(name, pkg, acquired, listing);
 
     const verify = verifyPlugin(context.stagingDir, { metadataField: this.metadataField });
-    if (this.requireMetadata && pkg && pkg.metadata === undefined) {
+    if (this.requireMetadata && pkg?.metadata === undefined) {
+      // No package.json is read as no metadata either; it says so in its own words.
+      const noPackage = verify.warnings?.includes('No package.json found') === true;
       throw new PluginInvalidError(
-        `"${name}" has no "${this.metadataField ?? DEFAULT_METADATA_FIELD}" metadata in its ` +
-          'package.json, and this installer requires it'
+        noPackage
+          ? `"${name}" has no package.json, so it declares no ` +
+              `"${this.metadataField ?? DEFAULT_METADATA_FIELD}" metadata, and this installer requires it`
+          : `"${name}" has no "${this.metadataField ?? DEFAULT_METADATA_FIELD}" metadata in its ` +
+              'package.json, and this installer requires it'
       );
     }
     this.progress('gate', `Reading what "${name}" can do`);

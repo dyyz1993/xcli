@@ -17,6 +17,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **行为变化**：加载会一直等到默认导出的 promise 落定。一个永远不落定的默认导出，会让它的插件
   加载不完；以前是不等它、直接往下走。长时间运行的后台工作不要放在默认导出里，放到命令的
   handler 或 `onLoad` 里去起。
+- `loadPlugin` 不认插件目录，而文档里的四处示例传的都是目录（`plugin.path` 是
+  `join(pluginsDir, name)`，`loadPlugin('./plugins/my-plugin')` 也一样）：它把路径原样交给
+  `import()`，目录只会得到 `ERR_UNSUPPORTED_DIR_IMPORT`。现在它像扫描那样解析入口：目录里有 `index.ts`
+  就用它，没有就用 `index.js`；两个都没有时抛出的错误点名这个目录。传入口文件的用法不变，插件 id 仍
+  是目录名。
+- 默认导出不是函数的模块（导出一个对象、没有默认导出）原来算加载成功：状态是 `loaded`，什么都没注册，
+  产品分不清它和一个能用的插件。现在它算加载失败：`loadPlugin` 抛出的错误点名插件并说明默认导出
+  必须是接收插件 API 的函数，实例状态是 `error`，`scanAndLoad` 把它列在 `failed` 里。
+- 安装器开着 `requireMetadata: true` 时，没有 `package.json` 的插件照样装得上：检查写的是「有
+  `package.json` 且没有这个键」。现在这样的插件也被拒绝（`PLUGIN_INVALID`），错误说明它没有
+  `package.json`。严格模式只看键在不在，空的元数据对象（`"xcli": {}`）仍然通过，这一点没有变。
 
 ## [0.21.0] - 2026-12-05
 

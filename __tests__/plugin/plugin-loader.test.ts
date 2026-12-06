@@ -144,15 +144,18 @@ describe('PluginLoader', () => {
       await expect(loader.loadPlugin('/non/existent/path/index.ts')).rejects.toThrow();
     });
 
-    it('should handle plugin with non-function default export gracefully', async () => {
+    it('should refuse a plugin whose default export is not a function', async () => {
       const dir = trackTmp(createTmpPlugin(`export default { not: 'a function' };`));
 
-      const instance = await loader.loadPlugin(resolve(dir, 'index.ts'));
-      expect(instance.status).toBe('loaded');
+      await expect(loader.loadPlugin(resolve(dir, 'index.ts'))).rejects.toThrow(
+        /default export must be a function/
+      );
       expect(loader.getSites()).toHaveLength(0);
+      expect(loader.getLoadedPlugins().map((plugin) => plugin.status)).toEqual(['error']);
     });
 
-    it('should handle plugin that uses module-level named export instead of default', async () => {
+    // A named export is not looked for: nothing calls it, so it is not a plugin.
+    it('should refuse a plugin that only has a module-level named export', async () => {
       const dir = trackTmp(
         createTmpPlugin(`
           function setup(cli) {
@@ -166,8 +169,9 @@ describe('PluginLoader', () => {
         `)
       );
 
-      const instance = await loader.loadPlugin(resolve(dir, 'index.ts'));
-      expect(instance.status).toBe('loaded');
+      await expect(loader.loadPlugin(resolve(dir, 'index.ts'))).rejects.toThrow(
+        /default export must be a function/
+      );
     });
   });
 

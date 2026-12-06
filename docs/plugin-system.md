@@ -15,6 +15,11 @@ The plugin system provides:
 
 ## Plugin Structure
 
+The module's default export is its setup function, and that is all a plugin
+has to be. A module whose default export is not a function (an object, or
+nothing) fails to load: `loadPlugin` rejects, the plugin's status is `error`,
+and a scan lists it under `failed`.
+
 ### Basic Plugin
 
 ```
@@ -429,7 +434,9 @@ const core = new Core({
 });
 const loader = new PluginLoader(core);
 
-// Load single plugin (await it — loading is async)
+// Load single plugin (await it — loading is async). `loadPlugin` takes a
+// plugin directory — its `index.ts`, or `index.js` when there is no such file
+// — or an entry file. A relative path is resolved from the working directory.
 const plugin = await loader.loadPlugin('./plugins/my-plugin');
 console.log('Loaded plugin:', plugin.id);
 

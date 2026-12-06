@@ -277,6 +277,7 @@ export class PluginLoader {
       const cwd = process.cwd();
       importPath = resolve(cwd, pluginPath);
     }
+    importPath = resolvePluginEntry(importPath);
 
     const id = explicitId ?? derivePluginId(importPath);
     this.keepRuntimeReachable(importPath);
@@ -310,11 +311,16 @@ export class PluginLoader {
 
       const setup = plugin?.default ?? plugin;
 
-      if (typeof setup === 'function') {
-        // Awaited: what a plugin registers after its own `await` belongs to
-        // loading too, and a rejected default export is a plugin that failed.
-        await setup(this.api);
+      if (typeof setup !== 'function') {
+        throw new Error(
+          `Plugin "${id}" did not load: a plugin's default export must be a function that ` +
+            `receives the plugin API (in ${importPath} it is ${describeExport(setup)})`
+        );
       }
+
+      // Awaited: what a plugin registers after its own `await` belongs to
+      // loading too, and a rejected default export is a plugin that failed.
+      await setup(this.api);
 
       await instance.mount();
     } catch (err) {
@@ -710,6 +716,41 @@ export function readPluginMeta(
   }
 
   return result;
+}
+
+/**
+ * The file to import for a plugin: the path itself, unless it is a directory,
+ * which stands for its `index.ts`, or its `index.js` when there is no such
+ * file. What the scanner looks for, and nothing else.
+ */
+function resolvePluginEntry(pluginPath: string): string {
+  let isDirectory = false;
+  try {
+    isDirectory = statSync(pluginPath).isDirectory();
+  } catch {
+    // not there: the import says so, as it always did
+  }
+  if (!isDirectory) return pluginPath;
+
+  for (const entry of ['index.ts', 'index.js']) {
+    const candidate = resolve(pluginPath, entry);
+    try {
+      if (statSync(candidate).isFile()) return candidate;
+    } catch {
+      // the next one
+    }
+  }
+  throw new Error(
+    `Cannot load plugin from ${pluginPath}: it is a directory with neither an index.ts nor an ` +
+      'index.js. Pass the plugin directory or one of its entry files.'
+  );
+}
+
+function describeExport(value: unknown): string {
+  if (value === undefined) return 'missing';
+  if (value === null) return 'null';
+  if (Array.isArray(value)) return 'an array';
+  return `an object with the keys ${Object.keys(value as object).join(', ')}`;
 }
 
 export function derivePluginId(pluginPath: string): string {
