@@ -238,6 +238,17 @@ describe('acquireUrl: refusals', () => {
     expect(listing(context.stagingDir)).toEqual([]);
   });
 
+  it('a .zip from the archive host is PluginSourceError that says .zip is not read', async () => {
+    const context = makeContext();
+    const error = await acquireUrl(
+      { type: 'url', url: 'https://codeload.github.com/acme/greet/zip/v1.0.0' },
+      context
+    ).catch((e: Error) => e);
+    expect(error).toBeInstanceOf(PluginSourceError);
+    expect((error as Error).message).toContain('.zip');
+    expect(listing(context.stagingDir)).toEqual([]);
+  });
+
   it('an unknown extension is PluginSourceError that lists the supported ones', async () => {
     const context = makeContext();
     const error = await acquireUrl({ type: 'url', url: `${base}/thing.zip` }, context).catch(

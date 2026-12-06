@@ -287,6 +287,106 @@ describe('parsePluginSource: url', () => {
   );
 });
 
+describe('parsePluginSource: an archive address on a known git host', () => {
+  const ARCHIVES = [
+    // the repository's archive, as its web interface offers it
+    'https://github.com/acme/greet/archive/refs/tags/v1.0.0.tar.gz',
+    // a file attached to a release
+    'https://github.com/acme/greet/releases/download/v1.0.0/greet-1.0.0.tgz',
+    // what the first one redirects to: the format sits in the middle of the path
+    'https://codeload.github.com/acme/greet/tar.gz/refs/tags/v1.0.0',
+    // the same on a host that is not the largest one
+    'https://gitlab.com/acme/greet/-/archive/v1.0.0/greet-v1.0.0.tar.gz',
+    'https://bitbucket.org/acme/greet/downloads/greet.tar',
+    'https://github.com/acme/greet/archive/refs/heads/main.tar.gz?download=1',
+  ];
+
+  it.each(ARCHIVES)('%j is a url source', (input) => {
+    expect(parsePluginSource(input)).toEqual({ type: 'url', url: input });
+    // and unchanged with the prefix written out
+    expect(parsePluginSource(`url:${input}`)).toEqual({ type: 'url', url: input });
+  });
+
+  it.each(ARCHIVES)('the git shape does not get %j', (input) => {
+    expect(parsePluginSource(input)).not.toMatchObject({ type: 'git' });
+  });
+
+  it.each(['https://example.com/acme/greet/archive/v1.0.0.tar.gz'])(
+    'an archive on any other host is a url source as before, %j',
+    (input) => {
+      expect(parsePluginSource(input)).toEqual({ type: 'url', url: input });
+    }
+  );
+
+  it('the git shape still wins on a known host when the ending is a plugin file', () => {
+    // `blob/<ref>/index.js` is a web page, not the file: it takes `url:` in front
+    const page = 'https://github.com/acme/greet/blob/v1.0.0/index.js';
+    expect(parsePluginSource(page)).toEqual({
+      type: 'git',
+      url: 'https://github.com/acme/greet/blob/v1.0.0/index.js',
+    });
+    expect(parsePluginSource(`url:${page}`)).toEqual({ type: 'url', url: page });
+    const file = 'https://github.com/acme/greet/index.mjs';
+    expect(parsePluginSource(file)).toEqual({
+      type: 'git',
+      url: 'https://github.com/acme/greet/index.mjs',
+    });
+    expect(parsePluginSource(`url:${file}`)).toEqual({ type: 'url', url: file });
+  });
+
+  it('a repository on a known host is a git remote as before', () => {
+    expect(parsePluginSource('github:acme/greet')).toEqual({
+      type: 'git',
+      url: 'https://github.com/acme/greet',
+    });
+    expect(parsePluginSource('github.com/acme/greet#v1')).toEqual({
+      type: 'git',
+      url: 'https://github.com/acme/greet',
+      ref: 'v1',
+    });
+    expect(parsePluginSource('https://github.com/acme/greet/tree/v1.0.0/packages/greet')).toEqual({
+      type: 'git',
+      url: 'https://github.com/acme/greet',
+      ref: 'v1.0.0',
+      subdir: 'packages/greet',
+    });
+    expect(parsePluginSource('https://github.com/acme/greet.git')).toEqual({
+      type: 'git',
+      url: 'https://github.com/acme/greet.git',
+    });
+    // a repository of a name that merely starts like an archive keyword
+    expect(parsePluginSource('https://github.com/acme/archive')).toEqual({
+      type: 'git',
+      url: 'https://github.com/acme/archive',
+    });
+    expect(parsePluginSource('https://github.com/acme/greet/releases')).toEqual({
+      type: 'git',
+      url: 'https://github.com/acme/greet/releases',
+    });
+  });
+
+  it.each([
+    'https://codeload.github.com/acme/greet/zip/refs/tags/v1.0.0',
+    'url:https://codeload.github.com/acme/greet/zip/refs/tags/v1.0.0',
+  ])('refuses the .zip of %j and says so', (input) => {
+    const error = fail(input);
+    expect(error.message).toMatch(/\.zip/);
+    expect(error.message).toMatch(/tar\.gz/);
+    expect(error.message).not.toMatch(/not a plugin source this recognizes/);
+  });
+
+  it.each([
+    // nothing after the format
+    'https://codeload.github.com/acme/greet/tar.gz/',
+    // the host, with something else than an archive address
+    'https://codeload.github.com/acme/greet',
+    'https://codeload.github.com.example.com/acme/greet/tar.gz/v1',
+    'http://codeload.github.com/acme/greet/tar.gz/v1',
+  ])('is still not a plugin source: %j', (input) => {
+    expect(fail(input).message.length).toBeGreaterThan(10);
+  });
+});
+
 describe('parsePluginSource: index and custom kinds', () => {
   it.each([
     ['index:https://example.com/plugins.json#demo', 'https://example.com/plugins.json'],

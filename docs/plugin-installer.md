@@ -7,14 +7,14 @@ Guide to installing plugins with `@dyyz1993/xcli-core`.
 `PluginInstaller` installs plugins into one directory, from every kind of
 source alike:
 
-| Source          | What it gets                                                                                    | Shorthand examples                                                                                                                                        |
-| --------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `git`           | a repository, or one directory inside one, at a branch, a tag or a commit                       | `github:acme/greet`, `github:acme/plugins/packages/greet@v1.2.0`, `https://git.example.com/acme/greet.git#main:src`, `git@git.example.com:acme/greet.git` |
-| `npm`           | a package from a registry — the public one, or a private one the user's npm configuration knows | `@acme/greet`, `acme-greet@^2`, `acme-greet@next`                                                                                                         |
-| `url`           | a tarball, or one plugin file, over `https`                                                     | `https://example.com/greet.tgz`, `https://example.com/greet.js`                                                                                           |
-| `local`         | a directory on this machine                                                                     | `./greet`, `~/plugins/greet`, `/opt/greet`                                                                                                                |
-| `index`         | an entry of a static index: a directory of a git repository                                    | `index:https://example.com/plugins.json#greet`                                                                                                            |
-| a product's own | whatever a source kind the product registered gets                                              | `<kind>:<value>`                                                                                                                                          |
+| Source          | What it gets                                                                                    | Shorthand examples                                                                                                                                                                                         |
+| --------------- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `git`           | a repository, or one directory inside one, at a branch, a tag or a commit                       | `github:acme/greet`, `github:acme/plugins/packages/greet@v1.2.0`, `https://git.example.com/acme/greet.git#main:src`, `git@git.example.com:acme/greet.git`                                                  |
+| `npm`           | a package from a registry — the public one, or a private one the user's npm configuration knows | `@acme/greet`, `acme-greet@^2`, `acme-greet@next`                                                                                                                                                          |
+| `url`           | a tarball, or one plugin file, over `https`                                                     | `https://example.com/greet.tgz`, `https://example.com/greet.js`, `https://github.com/acme/greet/archive/refs/tags/v1.0.0.tar.gz`, `https://github.com/acme/greet/releases/download/v1.0.0/greet-1.0.0.tgz` |
+| `local`         | a directory on this machine                                                                     | `./greet`, `~/plugins/greet`, `/opt/greet`                                                                                                                                                                 |
+| `index`         | an entry of a static index: a directory of a git repository                                     | `index:https://example.com/plugins.json#greet`                                                                                                                                                             |
+| a product's own | whatever a source kind the product registered gets                                              | `<kind>:<value>`                                                                                                                                                                                           |
 
 A product does not write an installer of its own. It passes the directory its
 plugins live in; the framework does the rest, the same way for every source:
@@ -99,6 +99,12 @@ to the current one: `greet` installs the package, `./greet` the directory.
 A `local:` source copies the directory as it is, without its `.git`. A `git`
 source takes a remote only — `file://` and plain paths are not remotes — and
 fetches one commit, shallow, narrowed to the subdirectory when there is one.
+
+An `https://` address on a known git host is read by its ending: one that ends
+in `.tgz`, `.tar.gz` or `.tar` is an archive — a repository's own or a file
+attached to a release — and anything else there is the repository. A single
+file on such a host takes `url:` in front of it, because without it the
+address is a web page, not the file.
 
 ### One repository, several plugins
 
