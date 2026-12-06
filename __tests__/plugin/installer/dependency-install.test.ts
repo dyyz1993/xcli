@@ -4,7 +4,10 @@
  * package packed into a tarball on this machine.
  */
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
+import { createHash } from 'node:crypto';
+import { createServer, type Server } from 'node:http';
 import {
   chmodSync,
   cpSync,
@@ -13,7 +16,9 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { PassThrough, Writable } from 'node:stream';
@@ -52,6 +57,8 @@ beforeAll(() => {
     'index.js': "module.exports = (text, width) => String(text).padEnd(width, ' ');",
   });
   pack('right-pad', '2.0.0', { 'index.js': "module.exports = (text) => text + '.';" });
+  pack('left-pad', '1.0.0', { 'index.js': "module.exports = (text) => 'one-' + text;" });
+  pack('left-pad', '1.1.0', { 'index.js': "module.exports = (text) => 'two-' + text;" });
 }, 120_000);
 
 beforeEach(() => {
@@ -230,8 +237,8 @@ describe('installDependencies — on', () => {
     const installed = await withSwitch({ io }).install({ type: 'local', dir: source });
 
     expect(existsSync(join(installed.path, 'node_modules', 'left-pad', 'index.js'))).toBe(true);
-    // npm's own record of the tree travelled with it
-    expect(existsSync(join(installed.path, 'node_modules', '.package-lock.json'))).toBe(true);
+    // npm's own lock files stay behind: they describe the scratch manifest
+    expect(existsSync(join(installed.path, 'node_modules', '.package-lock.json'))).toBe(false);
     expect(installed.installedDependencies).toEqual([
       { name: 'left-pad', spec: `file:${leftPad}`, version: PAD_VERSION },
     ]);
@@ -243,6 +250,7 @@ describe('installDependencies — on', () => {
 
     // the disclosure came first; the scratch manifest stayed in the scratch directory
     expect(said().split('\n')[0]).toMatch(/^Installing 1 dependencies of "greet": left-pad file:/);
+    // and nothing else was added: in particular no lock file of npm's
     expect(readdirSync(installed.path).sort()).toEqual([
       'index.js',
       'node_modules',
@@ -263,7 +271,6 @@ describe('installDependencies — on', () => {
       { name: 'right-pad', spec: `file:${rightPad}`, version: '2.0.0' },
     ]);
     expect(readdirSync(join(installed.path, 'node_modules')).sort()).toEqual([
-      '.package-lock.json',
       'left-pad',
       'right-pad',
     ]);
@@ -294,10 +301,7 @@ describe('installDependencies — on', () => {
 
     const installed = await withSwitch().install({ type: 'local', dir: source });
 
-    expect(readdirSync(join(installed.path, 'node_modules')).sort()).toEqual([
-      '.package-lock.json',
-      'left-pad',
-    ]);
+    expect(readdirSync(join(installed.path, 'node_modules')).sort()).toEqual(['left-pad']);
     expect(installed.installedDependencies).toHaveLength(1);
   });
 
@@ -526,10 +530,14 @@ describe('installDependencies — who asks, and from where', () => {
 
     const installs = recorder.calls().map((line) => line.split(' '));
     expect(installs).toHaveLength(3);
+    // npm gets the scratch directory's real path, whatever the plugins
+    // directory was given through (`realpathSync`; on macOS tmpdir() sits
+    // behind a symbolic link)
+    const realPlugins = realpathSync(pluginsDir);
     for (const args of installs) {
       expect(args[0]).toBe('install');
       expect(args[1]).toBe('--prefix');
-      expect(args[2]?.startsWith(pluginsDir)).toBe(true);
+      expect(args[2]?.startsWith(realPlugins)).toBe(true);
       expect(args).toContain('--no-bin-links');
       expect(args).toContain('--ignore-scripts');
     }
@@ -563,5 +571,187 @@ describe('installDependencies — who asks, and from where', () => {
     expect(said()).toBe(
       `Installing 1 dependencies of "greet": left-pad file:${leftPad} — their code runs with the plugin; the access report does not read them.\n`
     );
+  });
+});
+
+describe('installDependencies — which versions, from a local registry', () => {
+  /**
+   * A minimal npm registry for one package with chosen versions, so that a
+   * range can resolve without the network. `versions` decides what the
+   * packument offers; the tarballs are the ones packed in `beforeAll` above.
+   */
+  function registry(versions: string[]): {
+    at: () => string;
+    up: () => Promise<string>;
+    down: () => Promise<void>;
+  } {
+    let server: Server | undefined;
+    const up = (): Promise<string> =>
+      new Promise((resolveUp) => {
+        server = createServer((req, res) => {
+          const port = (server?.address() as { port: number }).port;
+          const url = new URL(req.url ?? '/', 'http://example.com');
+          if (url.pathname === '/left-pad') {
+            const doc: Record<string, unknown> = {
+              name: 'left-pad',
+              'dist-tags': { latest: versions[versions.length - 1] },
+              versions: {},
+            };
+            const of = doc.versions as Record<string, unknown>;
+            for (const version of versions) {
+              const data = readFileSync(tarballOf('left-pad', version));
+              of[version] = {
+                version,
+                dist: {
+                  tarball: `http://127.0.0.1:${port}/left-pad/-/left-pad-${version}.tgz`,
+                  shasum: createHash('sha1').update(data).digest('hex'),
+                  integrity: `sha512-${createHash('sha512').update(data).digest('base64')}`,
+                },
+              };
+            }
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify(doc));
+            return;
+          }
+          const tarball = /^\/left-pad\/-\/left-pad-(.+)\.tgz$/.exec(url.pathname);
+          if (tarball && versions.includes(tarball[1])) {
+            res.writeHead(200, { 'content-type': 'application/octet-stream' });
+            res.end(readFileSync(tarballOf('left-pad', tarball[1])));
+            return;
+          }
+          res.writeHead(404);
+          res.end('{}');
+        });
+        server.listen(0, '127.0.0.1', () =>
+          resolveUp(`http://127.0.0.1:${(server?.address() as { port: number }).port}`)
+        );
+      });
+    const down = (): Promise<void> =>
+      new Promise((resolveDown) => {
+        // npm's sockets are keep-alive: `close` alone would wait on them
+        server?.closeAllConnections?.();
+        server?.close(() => resolveDown());
+        server = undefined;
+      });
+    return {
+      at: () => `http://127.0.0.1:${(server?.address() as { port: number }).port}`,
+      up,
+      down,
+    };
+  }
+
+  const oldRegistry = registry(['1.0.0']);
+  const bothRegistry = registry(['1.0.0', '1.1.0']);
+
+  beforeAll(async () => {
+    await oldRegistry.up();
+    await bothRegistry.up();
+  });
+
+  afterAll(async () => {
+    await oldRegistry.down();
+    await bothRegistry.down();
+  });
+
+  /**
+   * A `package-lock.json` pinning 1.0.0 for the spec `^1.0.0`: npm installs
+   * the pinned version into a seed directory while the registry offers only
+   * 1.0.0 — how a plugin author's lock comes to be — and the lock comes out.
+   * The seed runs through its real path, so the lock's keys are well-formed.
+   */
+  let pinnedLock: Buffer;
+  beforeAll(async () => {
+    const seed = mkdirSync(join(work, 'lock-seed'), { recursive: true });
+    const real = realpathSync(seed);
+    writeFileSync(
+      join(real, 'package.json'),
+      JSON.stringify({ private: true, dependencies: { 'left-pad': '^1.0.0' } }),
+      'utf8'
+    );
+    // Asynchronous on purpose: the registry servers of this file run in this
+    // very process, and a synchronous npm would block the loop they answer on.
+    await promisify(execFile)(
+      NPM,
+      [
+        'install',
+        '--prefix',
+        real,
+        '--registry',
+        oldRegistry.at(),
+        '--ignore-scripts',
+        '--no-audit',
+        '--no-fund',
+        '--no-bin-links',
+      ],
+      { cwd: real, timeout: 120_000, maxBuffer: 4 * 1024 * 1024 }
+    );
+    pinnedLock = readFileSync(join(real, 'package-lock.json'));
+  }, 120_000);
+
+  it('no lock file: a declared range resolves at install time, and nothing of npm is kept', async () => {
+    const source = plugin('fresh', { dependencies: { 'left-pad': '^1.0.0' } });
+
+    const installed = await withSwitch({ registry: bothRegistry.at() }).install({
+      type: 'local',
+      dir: source,
+    });
+
+    expect(installed.installedDependencies).toEqual([
+      { name: 'left-pad', spec: '^1.0.0', version: '1.1.0' },
+    ]);
+    expect(
+      JSON.parse(
+        readFileSync(join(installed.path, 'node_modules', 'left-pad', 'package.json'), 'utf8')
+      ).version
+    ).toBe('1.1.0');
+    // no lock file of npm's, and none of the plugin's
+    expect(existsSync(join(installed.path, 'node_modules', '.package-lock.json'))).toBe(false);
+    expect(existsSync(join(installed.path, 'package-lock.json'))).toBe(false);
+    expect(existsSync(join(installed.path, 'npm-shrinkwrap.json'))).toBe(false);
+  });
+
+  it('the plugin ships a lock file: those are the versions installed, and the lock is untouched', async () => {
+    const source = plugin('locked', { dependencies: { 'left-pad': '^1.0.0' } });
+    writeFileSync(join(source, 'package-lock.json'), pinnedLock, 'utf8');
+
+    const installed = await withSwitch({ registry: bothRegistry.at() }).install({
+      type: 'local',
+      dir: source,
+    });
+
+    // the lock pins 1.0.0; the registry offers 1.1.0; the lock wins
+    expect(installed.installedDependencies).toEqual([
+      { name: 'left-pad', spec: '^1.0.0', version: '1.0.0' },
+    ]);
+    expect(
+      JSON.parse(
+        readFileSync(join(installed.path, 'node_modules', 'left-pad', 'package.json'), 'utf8')
+      ).version
+    ).toBe('1.0.0');
+    // the plugin's own lock file is exactly what it shipped
+    expect(readFileSync(join(installed.path, 'package-lock.json'))).toEqual(pinnedLock);
+    expect(existsSync(join(installed.path, 'node_modules', '.package-lock.json'))).toBe(false);
+  });
+});
+
+describe('installDependencies — a plugins directory reached through a symbolic link', () => {
+  it('installs, loads, and keeps no lock file of npm inside the plugin', async () => {
+    const real = join(tempDir, 'real-plugins');
+    mkdirSync(real);
+    const linked = join(tempDir, 'linked-plugins');
+    symlinkSync(real, linked, 'dir');
+    const source = plugin('greet', { dependencies: { 'left-pad': `file:${leftPad}` } }, PADDER);
+
+    const installed = await new PluginInstaller({
+      pluginsDir: linked,
+      installDependencies: true,
+    }).install({
+      type: 'local',
+      dir: source,
+    });
+
+    expect(existsSync(join(installed.path, 'node_modules', 'left-pad', 'index.js'))).toBe(true);
+    expect(existsSync(join(installed.path, 'node_modules', '.package-lock.json'))).toBe(false);
+    expect(await runPad(installed.path)).toMatchObject({ data: { padded: '    x' } });
   });
 });

@@ -13,13 +13,28 @@
  *     what it has;
  *   - by npm, from a scratch manifest, with lifecycle scripts disabled and
  *     no links — an installed plugin is plain files;
+ *   - at the versions the plugin locked, when it ships a `package-lock.json`
+ *     or an `npm-shrinkwrap.json`: they are copied next to the scratch
+ *     manifest, never modified, and the copy is discarded with the work
+ *     directory. Without one, the declared ranges resolve at install time.
+ *     None of npm's own lock files are kept inside the plugin — they describe
+ *     a manifest in a directory that will not exist;
  *   - a failure fails the install, and nothing of the plugin is left.
  *
  * The code of those packages runs with the plugin when the plugin imports it.
  * The access report reads the plugin's own files, not those packages — which
  * is why the switch is opt-in.
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { providedPackageNames, readPluginDependencies } from '../dependencies.js';
 import { PluginDependenciesFailedError } from './errors.js';
@@ -38,6 +53,9 @@ export interface DependencyInstallPlan {
   /** what the plugin declared and the host does not provide */
   wanted: PluginDependency[];
 }
+
+/** Lock files a plugin may ship, in the order npm prefers them. */
+const LOCK_FILES = ['npm-shrinkwrap.json', 'package-lock.json'] as const;
 
 /** What the step needs to know about the plugin whose dependencies are at stake. */
 export interface DependencyInstallInput {
@@ -75,10 +93,24 @@ export function planDependencyInstall(
     'utf8'
   );
 
+  // What the plugin locked comes along, to be honoured by npm and never
+  // modified; the copy is discarded with the work directory.
+  for (const lock of LOCK_FILES) {
+    const at = join(input.stagingDir, lock);
+    if (existsSync(at)) copyFileSync(at, join(dir, lock));
+  }
+
+  // The real path: npm writes its own lock files with keys relative to the
+  // prefix, and a prefix with a symbolic link in it (a `/tmp/…`-style path on
+  // macOS, a linked plugins directory) makes them climb out of the tree —
+  // keys like `../../../private/tmp/…` instead of `node_modules/<package>`
+  // (measured on npm 10). The tree itself is right either way.
+  const prefix = realpathSync(dir);
+
   const args = [
     'install',
     '--prefix',
-    dir,
+    prefix,
     '--ignore-scripts',
     '--no-audit',
     '--no-fund',
@@ -181,6 +213,11 @@ export async function installPluginDependencies(
     }
     installed.push({ name: dep.name, spec: dep.spec, version });
   }
+  // npm's own lock files describe the scratch manifest, in a directory that
+  // goes away: none of them travels into the plugin. What was installed is
+  // recorded as `installedDependencies`, with each direct dependency's
+  // version.
+  rmSync(join(plan.dir, 'node_modules', '.package-lock.json'), { force: true });
   // An installed plugin is plain files: a dependency npm linked (a `file:`
   // directory, a `link:` spec) is refused by name.
   try {

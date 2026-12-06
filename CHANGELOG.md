@@ -25,6 +25,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     运行，访问面报告没有读过它们。
   - `PluginInstallerOptions.registry`：npm 从哪个 registry 装插件的依赖；插件来自带 `registry` 的 `npm` 来源
     时用那个。校验和 `npm` 来源的 registry 相同。
+  - 插件自己带 `package-lock.json` 或 `npm-shrinkwrap.json` 时，装的就是它锁定的版本：锁文件被原样拿去给
+    npm 参考（绝不改动）；没有时，声明的范围按安装那天的 registry 解析。npm 自己的锁文件（`node_modules/.package-lock.json`
+    和 scratch 目录里的 `package-lock.json`）**不留在插件里**——它们描述的是一个装完就消失的 scratch
+    manifest；装了什么以 `installedDependencies` 为准。
+  - npm 的 `--prefix` 用 scratch 目录的**真实路径**（`realpathSync`）：路径里有符号链接时（macOS 的
+    `/tmp/…`、软链的插件目录），npm 写的锁文件键会向上爬出目录树（实测 npm 10：键形如
+    `../../../private/tmp/…` 而不是 `node_modules/<package>`）；真实路径下是好的。
   - **为什么默认关闭**：这些包的代码会随插件运行，而访问面报告读的是插件自己的文件、不是这些包——报告说
     `low`，对它们什么也没说。
   用例：`__tests__/plugin/installer/dependency-install.test.ts`（真 npm，不出网，依赖是当场 `npm pack` 出来的
