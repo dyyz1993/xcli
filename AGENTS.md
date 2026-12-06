@@ -92,6 +92,12 @@ WebSocket、输出格式化、脚手架、RC 配置。任何需要插件的 CLI 
 契约与示例：`docs/plugin-installer.md`、`docs/plugin-system.md`。端到端用例（真 http、真 git 服务）：
 `__tests__/plugin/installer/e2e.test.ts`。出公网的用例（真 GitHub、真 npm registry、真 https CDN）在
 `__tests__/live/`，不在默认的 `pnpm run test` 里，见 §3 的 `pnpm run test:live`。
+- 安装器**不下载插件自己声明的依赖**，但现在说出来（2026-12-06）：访问面报告多一个 `dependencies`
+  字段和一行 `Dependencies:`；`install` 在闸门之后对「声明了、既没人提供、插件自己也没带」的包各给
+  一条警告（`InstalledPlugin.warnings` 和清单里）；`inspect` 多返回 `uninstalledDependencies`；
+  `loadPlugin` 因为缺的正是声明的包而失败时，在同一个错误对象的 `message` 末尾追加一句提示。实现和
+  导出在 `src/plugin/dependencies.ts`；用例在 `__tests__/plugin/dependencies.test.ts`、
+  `__tests__/plugin/installer/dependencies.test.ts`、`__tests__/plugin/plugin-loader-dependencies.test.ts`。
 
 ### ③ CI — 已做（PR #3、#9、#14；#14 的提交随 #18 进的 `master`）
 
