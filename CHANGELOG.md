@@ -32,6 +32,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `package.json` 里带着完整的 `"xcli": { "name": "…" }` 的也一样：读 `package.json` 的那两处调用把
   `undefined` 当字段名传了下去，于是什么元数据都没读到。现在它们按生效的字段名读（产品给的，没有就是默认的
   `xcli`），和校验与访问面报告用的是同一个。
+- **行为变化**：`findPluginCandidates` 把根目录下面的一个目录算作插件，要它同时有入口文件**和自己的
+  `package.json`**（能解析成对象）。根目录本身和用 `subdir` 点名的目录仍然只要入口文件。以前只要入口
+  文件，于是一个不是插件的 npm 包里的 `lib/`、`src/` 也被当成插件。插件是没有 `package.json` 的裸目录的
+  仓库，`inspect` / `installAll` 从此发现不了它们。装了一个不是插件的真实 npm 包、一个装着多个包的真实
+  仓库时发现的。`package.json` 是数组时 `readPluginPackage` 返回 `undefined`。
+- 已知 git 托管上的 `https://` 地址，以 `.tgz`、`.tar.gz` 或 `.tar` 结尾的（仓库的归档、release 里的
+  附件，例如 `https://github.com/<owner>/<repo>/archive/refs/tags/<tag>.tar.gz`，以及
+  `https://codeload.github.com/<owner>/<repo>/tar.gz/<ref>`）原来被当成仓库去 clone。现在它们是 `url`
+  来源。这种主机上的 `.zip` 会被拒绝，错误说明原因；单个文件前面仍然要写 `url:`。
+  `ARCHIVE_EXTENSIONS` 和 `FILE_EXTENSIONS` 从 `src/plugin/installer/source.ts` 导出。
+
+### 测试与 CI
+
+- 安装器对着公网跑的用例：`__tests__/live/plugin-installer.live.test.ts`，17 条，访问公有 GitHub、
+  `registry.npmjs.org` 和 jsDelivr。配置是 `vitest.live.config.ts`，命令是 `pnpm run test:live`；默认的
+  vitest 配置排除 `__tests__/live/**`，所以 `pnpm run test` 不出网。CI 里每个 PR 多一个任务
+  "Installer sources against the public network"，不要密钥，拿不到网就失败、不跳过。
 
 ## [0.21.0] - 2026-12-05
 
