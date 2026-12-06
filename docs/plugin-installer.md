@@ -376,10 +376,12 @@ What the switch does, when a plugin declares something:
   has a `node_modules` is left alone: it brought what it has, and npm is not
   run for it.
 - **At the versions the plugin locked.** When the plugin ships a
-  `package-lock.json` or an `npm-shrinkwrap.json`, it is honoured: those are
-  the versions installed, the ranges in `dependencies` notwithstanding. The
-  plugin's own lock file is never modified. Without one, the declared ranges
-  resolve at install time — what npm's registry says on the day. None of
+  `package-lock.json` or an `npm-shrinkwrap.json`, npm honours it as it would
+  on `npm install`: a locked version is installed as long as it still
+  satisfies the range in `dependencies`; one that no longer does is resolved
+  again. The plugin's own lock file is never modified. Without one, the
+  declared ranges resolve at install time — what npm's registry says on the
+  day. None of
   npm's own lock files are kept inside the plugin: they describe the scratch
   manifest, in a directory that does not exist once the plugin has landed.
   `installedDependencies`, on the plugin and in the manifest, is the record
