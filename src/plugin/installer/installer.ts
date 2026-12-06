@@ -748,8 +748,9 @@ function cannotNameMessage(source: PluginSource): string {
 function noPluginMessage(source: PluginSource): string {
   return (
     `${describePluginSource(source)} has no index.ts or index.js at its root, and no plugin ` +
-    'was found below it. The installer runs no build scripts: a plugin that has to be ' +
-    'built must arrive built.'
+    'was found below it. A directory below the root counts only with a package.json of ' +
+    'its own; one that the source names (subdir) needs the entry file only. The installer ' +
+    'runs no build scripts: a plugin that has to be built must arrive built.'
   );
 }
 

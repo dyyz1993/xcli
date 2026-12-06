@@ -133,6 +133,13 @@ date whatever is there, install it again with `{ force: true }`.
 A plugin has to arrive built: the installer looks for `index.ts` or
 `index.js` and runs no build scripts.
 
+A directory that was not named — the ones `inspect` and `installAll` look
+for below the root — counts as a plugin only when it has that entry file
+**and a `package.json` of its own**. A package's `lib` or `src` directory
+does not, so a package that is no plugin is not taken for one. A directory
+you name with `subdir` is the plugin as far as the installer is concerned:
+it needs the entry file only, and a missing `package.json` is a warning.
+
 ## The access gate
 
 A plugin runs in the CLI's process with the user's privileges. Before anything

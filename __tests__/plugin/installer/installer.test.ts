@@ -865,6 +865,58 @@ describe('a source that holds several plugins', () => {
     expect(existsSync(join(pluginsDir, 'only', 'README.md'))).toBe(false);
   });
 
+  it('a package that is no plugin is not installed through its lib directory', async () => {
+    const source = join(tempDir, 'not-a-plugin');
+    writePlugin(source, { 'lib/index.js': QUIET }, { name: 'not-a-plugin' });
+
+    const error = await installer()
+      .install({ type: 'local', dir: source })
+      .catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(PluginInvalidError);
+    expect(error).toMatchObject({ code: 'PLUGIN_INVALID' });
+    expect((error as Error).message).toContain('a package.json of its own');
+    expect(entries()).toEqual([]);
+  });
+
+  it('a directory named with subdir needs the entry file only: no package.json is a warning', async () => {
+    const source = join(tempDir, 'bare');
+    writeFiles(join(source, 'packages', 'greet'), { 'index.js': QUIET });
+
+    const plugin = await installer().install({
+      type: 'local',
+      dir: source,
+      subdir: 'packages/greet',
+    });
+
+    expect(plugin.name).toBe('greet');
+    expect(plugin.warnings).toContain('No package.json found');
+    expect(entries()).toEqual(['.installed-plugins.json', 'greet']);
+  });
+
+  it('a package with no entry file of its own is not installed through its source directory', async () => {
+    const git = fakeGit({
+      commit: '9'.repeat(40),
+      files: {
+        'packages/a/index.js': QUIET,
+        'packages/a/package.json': JSON.stringify({ name: 'a' }),
+        'packages/b/package.json': JSON.stringify({ name: 'b' }),
+        'packages/b/src/index.js': QUIET,
+        'packages/c/index.js': QUIET,
+        'packages/c/package.json': JSON.stringify({ name: 'c' }),
+      },
+    });
+    const target = installer({ sources: { git: git.acquirer } });
+
+    const seen = await target.inspect('github:acme/many');
+    expect(seen.candidates?.map((c) => c.subdir)).toEqual(['packages/a', 'packages/c']);
+
+    const plugins = await target.installAll('github:acme/many');
+
+    expect(plugins.map((p) => p.name).sort()).toEqual(['a', 'c']);
+    expect(entries()).toEqual(['.installed-plugins.json', 'a', 'c']);
+  });
+
   it('a directory with no plugin at all is not installed, and the message says why', async () => {
     const git = fakeGit({ commit: 'e'.repeat(40), files: { 'README.md': '# nothing here' } });
 
@@ -920,6 +972,7 @@ describe('inspect', () => {
         'packages/a/index.js': QUIET,
         'packages/a/package.json': JSON.stringify({ name: 'a', description: 'First' }),
         'packages/b/index.js': QUIET,
+        'packages/b/package.json': JSON.stringify({ name: 'b' }),
       },
     });
 
